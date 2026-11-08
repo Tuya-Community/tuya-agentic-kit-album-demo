@@ -39,6 +39,8 @@ int  album_store_exists(void *ud, const char *realFn);
 int  album_store_get_record(void *ud, const char *realFn,
                             char *prefix, size_t prefix_cap,
                             char *meta, size_t meta_cap);
+/* Copy the stored title ("" when none) for a photo. 0 = found. */
+int  album_store_get_title(const char *realFn, char *out, size_t cap);
 
 /* Name-sorted listing (photos only; capacity `max` entries), returns count.
  * Caller owns the array of ALBUM_ITEM_NAME_MAX+1 buffers. */

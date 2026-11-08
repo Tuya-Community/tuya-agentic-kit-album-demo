@@ -107,6 +107,7 @@ target_link_libraries(dp_management_demo PRIVATE tuya_iot_client)
 add_executable(album_demo
     "${CMAKE_CURRENT_SOURCE_DIR}/album/album_app.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/album/album_store.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/album/album_ui.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/album/album_demo_main.c"
 )
 target_include_directories(album_demo PRIVATE

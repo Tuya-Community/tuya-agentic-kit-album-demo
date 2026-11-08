@@ -15,6 +15,7 @@
 #include "cJSON.h"
 #include "pal.h"
 
+#include <dirent.h>
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -143,6 +144,32 @@ static void index_load(void)
     cJSON_Delete(root);
 }
 
+/* Adopt files present in the dir without a record (e.g. the index was lost):
+ * the photo is real on disk, so it joins the album with an empty record. */
+static void adopt_orphans_locked(void)
+{
+    DIR *d = opendir(s.cfg.dir);
+    if (!d) return;
+    struct dirent *e;
+    while ((e = readdir(d)) != NULL) {
+        const char *n = e->d_name;
+        size_t len = strlen(n);
+        if (len == 0 || len > ALBUM_ITEM_NAME_MAX || n[0] == '.') continue;
+        if (len > 4 && !strcmp(n + len - 4, ".tmp")) continue;
+        if (find_locked(n) >= 0) continue;
+        char file[300];
+        path_of(file, sizeof(file), n, NULL);
+        struct stat st;
+        if (stat(file, &st) != 0 || S_ISDIR(st.st_mode)) continue;
+        if (s.count >= MAX_RECORDS) break;
+        snprintf(s.names[s.count], ALBUM_ITEM_NAME_MAX + 1, "%s", n);
+        memset(&s.rec[s.count], 0, sizeof(record_t));
+        s.rec[s.count].ts = (long)st.st_mtime;
+        s.count++;
+    }
+    closedir(d);
+}
+
 int album_store_init(const album_store_cfg_t *cfg)
 {
     if (!cfg || !cfg->dir[0] || cfg->max_files == 0 || cfg->max_files > MAX_RECORDS ||
@@ -156,6 +183,7 @@ int album_store_init(const album_store_cfg_t *cfg)
     s.mutex = s.pal->mutex_create();
     if (!s.mutex) return -1;
     index_load();
+    adopt_orphans_locked();
     return 0;
 }
 
@@ -284,6 +312,17 @@ int album_store_get_record(void *ud, const char *realFn,
     }
     unlock();
     return ok;
+}
+
+int album_store_get_title(const char *realFn, char *out, size_t cap)
+{
+    if (!realFn || !out || cap == 0) return -1;
+    out[0] = '\0';
+    lock();
+    int idx = find_locked(realFn);
+    if (idx >= 0) snprintf(out, cap, "%s", s.rec[idx].title);
+    unlock();
+    return idx >= 0 ? 0 : -1;
 }
 
 static int cmp_names(const void *a, const void *b)

@@ -1,0 +1,27 @@
+#ifndef ALBUM_UI_H
+#define ALBUM_UI_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+/**
+ * @brief Local web viewer: a minimal HTTP server bound to 127.0.0.1.
+ *
+ * Routes: / (embedded viewer page), /api/state (device snapshot JSON),
+ * /photo/<name> (album file), POST /api/set?dp=N&value=V (local brightness/
+ * screen changes, applied by the main loop), POST /api/delete?name=N.
+ */
+typedef struct {
+    /* Fill buf with the state snapshot JSON; return length or -1. */
+    int (*snapshot)(char *buf, size_t cap);
+    /* Queue a local DP change for the main loop; 0 = queued. */
+    int (*set_dp)(uint8_t dp, const char *value);
+    /* Queue a local delete (device-side, reported to the cloud); 0 = queued. */
+    int (*delete_photo)(const char *name);
+    const char *(*album_dir)(void);
+} album_ui_cbs_t;
+
+int  album_ui_start(int port, const album_ui_cbs_t *cbs);
+void album_ui_stop(void);
+
+#endif

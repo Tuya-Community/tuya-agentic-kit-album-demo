@@ -15,6 +15,7 @@
 
 #include "album_app.h"
 #include "album_store.h"
+#include "album_ui.h"
 
 #include "cJSON.h"
 #include "iot_client.h"
@@ -84,7 +85,6 @@ static void pend_echo(uint8_t dp)
     pend_unlock();
 }
 
-/* ---- slideshow state (main thread only) --------------------------------- */
 static struct {
     char names[MAX_PHOTOS][ALBUM_ITEM_NAME_MAX + 1];
     int  count;
@@ -93,6 +93,7 @@ static struct {
     int  cloud_count;
     char album_id[ALBUM_ITEM_NAME_MAX + 1];
     uint64_t last_tick_ms;
+    uint64_t snap_sec;
 } g_show;
 
 /* Apply a cloud manifest (already filtered to existing files). */
@@ -126,6 +127,126 @@ static void show_refresh_local(void)
 {
     g_show.count = album_store_list(g_show.names, MAX_PHOTOS);
 }
+
+/* ---- viewer (UI) actions: queued here, applied on the main loop --------- */
+
+enum { UI_ACT_SET_DP = 0, UI_ACT_DELETE = 1 };
+
+typedef struct {
+    uint8_t kind;
+    uint8_t dp;
+    char val[32];
+    char name[ALBUM_ITEM_NAME_MAX + 1];
+} ui_action_t;
+
+static struct {
+    ui_action_t slot[8];
+    int head, tail;
+    char *json;             /* cached snapshot; NULL until built */
+    int json_len;
+} g_ui;
+
+static int ui_queue(const ui_action_t *a)
+{
+    int rc = -1;
+    pend_lock();
+    int next = (g_ui.head + 1) % 8;
+    if (next != g_ui.tail) {
+        g_ui.slot[g_ui.head] = *a;
+        g_ui.head = next;
+        rc = 0;
+    }
+    pend_unlock();
+    return rc;
+}
+
+static int ui_cb_set_dp(uint8_t dp, const char *value)
+{
+    /* The viewer may only flip what a local user can touch on the frame. */
+    if ((dp != DP_SCREEN_SWITCH && dp != DP_BRIGHTNESS) || !value || !value[0]) {
+        return -1;
+    }
+    ui_action_t a = { .kind = UI_ACT_SET_DP, .dp = dp };
+    snprintf(a.val, sizeof(a.val), "%s", value);
+    return ui_queue(&a);
+}
+
+static int ui_cb_delete(const char *name)
+{
+    if (!name || !name[0] || strlen(name) > ALBUM_ITEM_NAME_MAX) return -1;
+    ui_action_t a = { .kind = UI_ACT_DELETE };
+    snprintf(a.name, sizeof(a.name), "%s", name);
+    return ui_queue(&a);
+}
+
+static int ui_cb_snapshot(char *buf, size_t cap)
+{
+    int n = -1;
+    pend_lock();
+    if (g_ui.json && g_ui.json_len > 0 && (size_t)g_ui.json_len < cap) {
+        memcpy(buf, g_ui.json, (size_t)g_ui.json_len);
+        buf[g_ui.json_len] = '\0';
+        n = g_ui.json_len;
+    }
+    pend_unlock();
+    return n;
+}
+
+static const char *g_album_dir;
+static const char *ui_cb_album_dir(void) { return g_album_dir; }
+
+/* Build the viewer snapshot (main thread, ~1 Hz). */
+static void ui_snapshot_build(void)
+{
+    cJSON *root = cJSON_CreateObject();
+    if (!root) return;
+
+    cJSON *dps = cJSON_AddObjectToObject(root, "dps");
+    iot_dp_value_t v;
+    const struct { uint8_t dp; const char *key; } map[] = {
+        {DP_SLIDESHOW_SWITCH, "21"}, {DP_SLIDESHOW_INTERVAL, "22"},
+        {DP_SCREEN_SWITCH, "98"},    {DP_BRIGHTNESS, "100"},
+        {DP_SCREEN_SCHEDULE, "101"}, {DP_CLOUD_ALBUM, "102"},
+    };
+    for (size_t i = 0; i < sizeof(map) / sizeof(map[0]); ++i) {
+        if (iot_dp_get(g_iot, map[i].dp, &v) != OPRT_OK) continue;
+        if (v.type == IOT_DP_TYPE_BOOL) cJSON_AddBoolToObject(dps, map[i].key, v.value.boolean);
+        else if (v.type == IOT_DP_TYPE_VALUE) cJSON_AddNumberToObject(dps, map[i].key, v.value.integer);
+        else if (v.type == IOT_DP_TYPE_STRING) cJSON_AddStringToObject(dps, map[i].key, v.value.string);
+    }
+
+    const char *cur = show_current();
+    if (cur) cJSON_AddStringToObject(root, "current", cur);
+
+    cJSON *photos = cJSON_AddArrayToObject(root, "photos");
+    cJSON *titles = cJSON_AddObjectToObject(root, "titles");
+    for (int i = 0; i < g_show.count; ++i) {
+        cJSON_AddItemToArray(photos, cJSON_CreateString(g_show.names[i]));
+        char title[ALBUM_DL_MAX_TITLE + 1];
+        if (album_store_get_title(g_show.names[i], title, sizeof(title)) == 0 && title[0]) {
+            cJSON_AddStringToObject(titles, g_show.names[i], title);
+        }
+    }
+    if (g_show.cloud_count > 0 || g_show.album_id[0]) {
+        cJSON *set = cJSON_AddArrayToObject(root, "cloudSet");
+        for (int i = 0; i < g_show.cloud_count; ++i) {
+            cJSON_AddItemToArray(set, cJSON_CreateString(g_show.cloud_set[i]));
+        }
+        cJSON_AddStringToObject(root, "cloudId", g_show.album_id);
+    }
+    cJSON_AddNumberToObject(root, "count", g_show.count);
+
+    char *text = cJSON_PrintUnformatted(root);
+    cJSON_Delete(root);
+    if (!text) return;
+    pend_lock();
+    cJSON_free(g_ui.json);
+    g_ui.json = text;
+    g_ui.json_len = (int)strlen(text);
+    pend_unlock();
+}
+
+/* ---- slideshow state (main thread only) --------------------------------- */
 
 static int schedule_json_valid(const char *json)
 {
@@ -441,6 +562,15 @@ int album_app_run(const char *devid, const char *secret_key,
     show_refresh_local();
     printf("[%s] album: %u photo(s) in %s\n", TAG, album_store_count(), album_dir);
 
+    g_album_dir = album_dir;
+    album_ui_cbs_t ui_cbs = {
+        .snapshot     = ui_cb_snapshot,
+        .set_dp       = ui_cb_set_dp,
+        .delete_photo = ui_cb_delete,
+        .album_dir    = ui_cb_album_dir,
+    };
+    album_ui_start(8080, &ui_cbs);
+
     void *worker = NULL;
     if (pal->thread_create(&worker, album_worker, NULL) != OPRT_OK) {
         fprintf(stderr, "[%s] worker thread failed\n", TAG);
@@ -466,18 +596,60 @@ int album_app_run(const char *devid, const char *secret_key,
                 printf("[%s] MQTT connected; reporting full state\n", TAG);
                 iot_dp_report_all(g_iot);
             } else {
-                pal->sleep_ms(3000);
-                continue;
+                /* Stay in the loop: the viewer and local actions keep
+                 * working while the cloud is unreachable. */
+                pal->sleep_ms(1000);
             }
         }
 
-        int rc = iot_client_process(g_iot, 100);
-        if (rc != OPRT_OK && rc != OPRT_UNINITIALIZED) {
-            printf("[%s] MQTT lost (%d); reconnecting\n", TAG, rc);
-            connected = 0;
-            continue;
+        if (connected) {
+            int rc = iot_client_process(g_iot, 100);
+            if (rc != OPRT_OK && rc != OPRT_UNINITIALIZED) {
+                printf("[%s] MQTT lost (%d); reconnecting\n", TAG, rc);
+                connected = 0;
+                continue;
+            }
+            if (g_dl) album_dl_poll_publish(g_dl);
         }
-        if (g_dl) album_dl_poll_publish(g_dl);
+
+        /* Viewer actions: local DP changes report immediately (product
+         * rule: local brightness/screen changes are reported), local
+         * deletes also notify the cloud. */
+        for (;;) {
+            pend_lock();
+            int have = (g_ui.tail != g_ui.head);
+            ui_action_t a;
+            if (have) {
+                a = g_ui.slot[g_ui.tail];
+                g_ui.tail = (g_ui.tail + 1) % 8;
+            }
+            pend_unlock();
+            if (!have) break;
+            if (a.kind == UI_ACT_SET_DP) {
+                iot_dp_value_t nv;
+                if (a.dp == DP_SCREEN_SWITCH) {
+                    nv.type = IOT_DP_TYPE_BOOL;
+                    nv.value.boolean = !strcmp(a.val, "true");
+                } else {
+                    nv.type = IOT_DP_TYPE_VALUE;
+                    nv.value.integer = atoi(a.val);
+                    if (nv.value.integer < 0) nv.value.integer = 0;
+                    if (nv.value.integer > 100) nv.value.integer = 100;
+                }
+                iot_dp_set(g_iot, a.dp, &nv);
+                iot_dp_report(g_iot, a.dp, &nv);
+                printf("[%s] local change: DP %u -> %s\n", TAG, a.dp, a.val);
+            } else if (a.kind == UI_ACT_DELETE) {
+                if (album_store_delete(NULL, a.name) == 0) {
+                    if (g_dl) album_dl_report_delete(g_dl, a.name);
+                    show_refresh_local();
+                }
+            }
+        }
+        if ((uint64_t)time(NULL) != g_show.snap_sec) {
+            g_show.snap_sec = (uint64_t)time(NULL);
+            ui_snapshot_build();
+        }
 
         pend_lock();
         uint16_t echo = g_pend.echo_mask;
@@ -577,12 +749,16 @@ int album_app_run(const char *devid, const char *secret_key,
 
     printf("[%s] stopping\n", TAG);
     if (g_dl) album_dl_poll_publish(g_dl);
+    album_ui_stop();
     pal->thread_join(worker);
     if (g_dl) album_dl_stop(g_dl);
     if (g_dl_buf) pal->free(g_dl_buf);
     album_client_destroy(g_album);
     iot_client_deinit(g_iot);
     album_store_deinit();
+    pend_lock();
+    cJSON_free(g_ui.json);
+    pend_unlock();
     pal->mutex_destroy(g_pend.mutex);
     return g_reset ? 2 : 0;
 }
