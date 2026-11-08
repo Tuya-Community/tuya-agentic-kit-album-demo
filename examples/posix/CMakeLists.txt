@@ -103,6 +103,17 @@ add_executable(dp_management_demo
 target_include_directories(dp_management_demo PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/dp-management")
 target_link_libraries(dp_management_demo PRIVATE tuya_iot_client)
 
+# -- album (PC photo frame: fileStorageDl push + frame DPs + cloud albums) ---
+add_executable(album_demo
+    "${CMAKE_CURRENT_SOURCE_DIR}/album/album_app.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/album/album_store.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/album/album_demo_main.c"
+)
+target_include_directories(album_demo PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/album"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../..")
+target_link_libraries(album_demo PRIVATE tuya_iot_client tuya_album_client)
+
 # -- ota-demo ----------------------------------------------------------------
 add_executable(ota_demo
     "${CMAKE_CURRENT_SOURCE_DIR}/ota-demo/ota_demo.c"
