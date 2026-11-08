@@ -580,6 +580,7 @@ int album_app_run(const char *devid, const char *secret_key,
     printf("[%s] running: DPs 21/22/32/98/100/101/102, fileStorageDl pushes, cloud albums\n", TAG);
 
     int connected = 0;
+    int did_boot_resume = 0;
     while (g_running) {
         if (!connected) {
             static char mqtt_ca[4096];
@@ -595,6 +596,23 @@ int album_app_run(const char *devid, const char *secret_key,
                 connected = 1;
                 printf("[%s] MQTT connected; reporting full state\n", TAG);
                 iot_dp_report_all(g_iot);
+                /* Boot resume (needs_fetch): a persisted DP 102 album id
+                 * survived the reboot but the playback set did not —
+                 * re-fetch the manifest once the network is up. */
+                if (!did_boot_resume) {
+                    did_boot_resume = 1;
+                    iot_dp_value_t aid;
+                    if (iot_dp_get(g_iot, DP_CLOUD_ALBUM, &aid) == OPRT_OK &&
+                        aid.type == IOT_DP_TYPE_STRING && aid.value.string[0]) {
+                        pend_lock();
+                        snprintf(g_pend.album_id, sizeof(g_pend.album_id),
+                                 "%s", aid.value.string);
+                        g_pend.fetch_album = 1;
+                        pend_unlock();
+                        printf("[%s] resuming cloud album '%s' from persisted state\n",
+                               TAG, aid.value.string);
+                    }
+                }
             } else {
                 /* Stay in the loop: the viewer and local actions keep
                  * working while the cloud is unreachable. */

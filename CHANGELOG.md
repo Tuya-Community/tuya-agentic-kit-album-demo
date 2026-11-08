@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Examples — PC photo album demo (`examples/posix/album`): runs an activated device as a cloud photo frame — App photo push via fileStorageDl into a local album directory, the frame DP set (slideshow/screen/brightness/schedule/cloud-album) with the product's report timing, cloud album manifests with boot resume, and a local web viewer on `127.0.0.1:8080` (PR pending).
 - album-client — new module for the cloud photo album `tc` channel: `tc.init` skill registration with tckey decoding, fragment-scoped storage credentials, paged cloud folder manifests, COS/S3/Azure fragment download with tckey AES-128-CBC decryption, and the fileStorageDl event machine (protocol 64 down / 65 up) with app-wired MQTT/worker/publish threads, all with offline contract tests (PR pending).
 - Examples — `workflow_variables_demo` sends sequential `chat`, `generate-img`, and `decide` Events with plain-text, saved-image, and boolean-result JSON responses (PR pending).
 - biz-client — typed AI role management, language/timbre queries, POSIX and ESP-IDF examples, and bilingual API documentation (#47).
