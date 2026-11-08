@@ -60,6 +60,24 @@ event machine, disk layout, and display.
   cloud rejection and is retryable by the caller.
 - `nextCursorId` arrives as a number or a numeric string; 0/absent/empty
   means the last page.
+- **Fragment download** (`album_storage_dl.c`): provider coverage is COS, S3
+  and Azure — the three verified against the real cloud. OSS/GCS URL shapes
+  are documented upstream but their signing is unverified, so they fail
+  closed with `OPRT_NOT_SUPPORTED` until someone can align them on-device.
+  COS signs q-sign (HMAC-SHA1, 5-minute validity), S3 signs AWS4 with
+  UNSIGNED-PAYLOAD plus the session token, Azure rides the SAS token in the
+  URI and sends `x-ms-blob-type`/`x-ms-version` (parsed from the token's
+  `sv=` parameter). The signing functions are pinned by known-answer tests
+  computed independently with Python's hmac/hashlib.
+- Transport profile (ac79 parity): TLS 1.2, Tuya ciphersuite list, **no peer
+  verification** — fragments carry their own tckey confidentiality, so a
+  MITM cannot forge a photo, only replay or deny. Server-auth hardening
+  (CA bundle for the storage endpoints) is a pending cross-cutting change.
+- `album_storage_download_fragment` works in a caller-owned buffer and
+  returns a pointer *into* it (plaintext at offset 64); the read loop runs
+  to peer close (`Connection: close`), with Content-Length cross-checked in
+  the parse step. No application-layer retry: any fragment failure fails the
+  whole file, per the product contract.
 - Push-side facts for the later event machine (not this layer): fileStorageDl
   downlink is MQTT `protocol: 64` with `data.reqType == "fileStorageDl"`;
   device replies go up as `protocol: 65` on the photo-frame product family

@@ -118,6 +118,38 @@ int album_atop_folder_item_page(album_client_t *client, const char *album_id,
 /** Release a page's items. Safe on an already-empty page. */
 void album_folder_page_free(album_client_t *client, album_folder_page_t *page);
 
+/* =========================================================================
+ * Fragment download + decryption (object storage -> plaintext)
+ * ========================================================================= */
+
+/** Encrypted-fragment wire layout: [header][AES-128-CBC body]. */
+#define ALBUM_DL_HEADER_LEN 64
+
+/** Working-buffer requirement for a fragment up to `max_fragment_bytes`
+ *  plaintext: header + CBC block alignment + HTTP response head. */
+size_t album_dl_buffer_size(uint32_t max_fragment_bytes);
+
+/**
+ * @brief Download one fragment over HTTPS and decrypt it with the tckey.
+ *
+ * `frag_fn` is the cloud fragment object name (leaf name only: no '/', no
+ * ".."). `buf` is a caller-owned working buffer of at least
+ * album_dl_buffer_size(maxFs) bytes; on success `*plain` points INTO `buf`
+ * (do not free it separately) and holds `*plain_len` plaintext bytes — the
+ * HTTP head has been stripped and PKCS7 padding removed.
+ *
+ * Transport follows the verified tuya-agentic-ac79 profile: TLS 1.2 with the
+ * Tuya ciphersuite list and no peer verification (fragments carry their own
+ * tckey confidentiality; server-auth hardening is a separate, pending
+ * change). No application-layer retry: any failure fails the fragment.
+ */
+int album_storage_download_fragment(album_client_t *client,
+                                    const album_storage_config_t *cfg,
+                                    const uint8_t tckey[ALBUM_TC_KEY_LEN],
+                                    const char *frag_fn,
+                                    uint8_t *buf, size_t buf_cap,
+                                    uint8_t **plain, size_t *plain_len);
+
 #ifdef __cplusplus
 }
 #endif

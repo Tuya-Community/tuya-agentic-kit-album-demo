@@ -20,9 +20,6 @@
 #define ALBUM_ATOP_VER_STORAGE  "2.0"
 #define ALBUM_ATOP_VER_FOLDER   "1.0"
 
-/* Same fail-closed floor as biz_call: a PAL reporting no UTC cannot sign. */
-#define ALBUM_UTC_FLOOR_MS 1700000000000ULL
-
 int album_call(album_client_t *ctx, const char *api, const char *version,
                cJSON *body, cJSON **result, iot_atop_rejection_t *rejection)
 {

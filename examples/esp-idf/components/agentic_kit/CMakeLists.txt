@@ -8,6 +8,7 @@ set(AK_SRCS
     # album-client: cloud photo album tc-channel services, platform-independent
     ${AK_DIR}/modules/album-client/src/album_client.c
     ${AK_DIR}/modules/album-client/src/album_atop.c
+    ${AK_DIR}/modules/album-client/src/album_storage_dl.c
 
     # rtc-tcp-client (TAI 2.1)
     ${AK_DIR}/modules/rtc-tcp-client/src/tai_attrs.c
