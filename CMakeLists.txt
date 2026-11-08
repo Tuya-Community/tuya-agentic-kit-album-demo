@@ -243,6 +243,22 @@ if(UNIX)
 endif()
 
 # -----------------------------------------------------------------------------
+# album-client module (cloud photo album: tc channel, storage, folder manifest)
+# -----------------------------------------------------------------------------
+set(ALBUM_CLIENT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/modules/album-client")
+set(ALBUM_CLIENT_SOURCES
+    "${ALBUM_CLIENT_DIR}/src/album_client.c"
+    "${ALBUM_CLIENT_DIR}/src/album_atop.c"
+)
+add_library(tuya_album_client STATIC ${ALBUM_CLIENT_SOURCES})
+target_include_directories(tuya_album_client
+    PUBLIC "${ALBUM_CLIENT_DIR}/include"
+    PRIVATE "${cjson_source_dir}"
+)
+target_link_libraries(tuya_album_client PUBLIC tuya_iot_client
+    PRIVATE ${AGENTIC_KIT_CJSON_TARGET} agentic_kit_common)
+
+# -----------------------------------------------------------------------------
 # rtc-client module (prebuilt binary)
 # -----------------------------------------------------------------------------
 set(STEAM_CLIENT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/modules/rtc-client")
@@ -303,6 +319,22 @@ if(AGENTIC_KIT_BUILD_TESTS AND AGENTIC_KIT_ENABLE_PROJECT_TESTS)
         target_link_libraries(biz_ai_role_test PRIVATE m)
     endif()
     add_test(NAME biz_ai_role_test COMMAND biz_ai_role_test)
+
+    # Album-client ATOP contract tests: the public ATOP boundary is faked so
+    # tckey decoding, shape validation and the body-"t" rule are checked
+    # without network credentials or a subprocess.
+    add_executable(album_atop_test ${ALBUM_CLIENT_SOURCES}
+        "${ALBUM_CLIENT_DIR}/test/album_atop_test.c")
+    target_include_directories(album_atop_test PRIVATE
+        "${ALBUM_CLIENT_DIR}/include" "${IOT_CLIENT_DIR}/include"
+        "${PAL_DIR}" "${COMMON_DIR}" "${cjson_source_dir}")
+    target_compile_options(album_atop_test PRIVATE -Wall -Wextra -Werror)
+    target_link_libraries(album_atop_test PRIVATE
+        ${AGENTIC_KIT_CJSON_TARGET} agentic_kit_common)
+    if(UNIX)
+        target_link_libraries(album_atop_test PRIVATE m)
+    endif()
+    add_test(NAME album_atop_test COMMAND album_atop_test)
 
     set(AI_TCP_TESTS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/modules/rtc-tcp-client/test")
     set(IOT_CLIENT_TESTS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/modules/iot-client/test")

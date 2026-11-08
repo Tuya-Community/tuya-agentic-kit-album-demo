@@ -5,6 +5,10 @@ set(AK_SRCS
     ${AK_DIR}/modules/biz-client/src/biz_client.c
     ${AK_DIR}/modules/biz-client/src/ai_role.c
 
+    # album-client: cloud photo album tc-channel services, platform-independent
+    ${AK_DIR}/modules/album-client/src/album_client.c
+    ${AK_DIR}/modules/album-client/src/album_atop.c
+
     # rtc-tcp-client (TAI 2.1)
     ${AK_DIR}/modules/rtc-tcp-client/src/tai_attrs.c
     ${AK_DIR}/modules/rtc-tcp-client/src/tai_client.c
@@ -56,6 +60,7 @@ set(AK_SRCS
 idf_component_register(
     SRCS ${AK_SRCS}
     INCLUDE_DIRS
+        ${AK_DIR}/modules/album-client/include
         ${AK_DIR}/modules/biz-client/include
         ${AK_DIR}/modules/rtc-tcp-client/include
         ${AK_DIR}/modules/iot-client/include

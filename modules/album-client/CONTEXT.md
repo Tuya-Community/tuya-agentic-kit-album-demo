@@ -1,0 +1,68 @@
+# Album Client
+
+Cloud photo album services over the IoT Client's public ATOP generic call:
+the Tuya `tc` file-push channel. The CMake target is `tuya_album_client`;
+the public header is `album_client.h`. This layer is protocol only — no MQTT
+loop, no storage backend, no timers, no retries, no UI. The POSIX example
+(`examples/posix/album/`, later phases) owns scheduling, the fileStorageDl
+event machine, disk layout, and display.
+
+## Language
+
+- **tc channel**: the cloud's file-push subsystem reached through
+  `thing.tc.*` ATOP interfaces.
+- **tckey**: per-device AES-128 key, base64 on the wire, decoded to exactly
+  16 bytes. Idempotent server-side: repeated `tc.init` returns the same key.
+  Decrypts every pushed fragment; see the fragmentation note below.
+- **skill**: the capability declaration nested as a JSON *string* in the
+  `tc.init` body (`sdkVer`/`resolution`/`maxFs`/`maxFc`/`checksumAlg`/
+  `allowFormats`). `allowFormats` is an array inside that string.
+- **storage credentials**: fragment-scoped `{provider, ak, sk, bucket,
+  endpoint, token, region, path}` from `config.get`. Refetch per file; never
+  cache across files.
+- **folder manifest page**: one `thing.tc.album.folder.item.get` response —
+  names only (`realFn`, `objectKey` basename fallback). Photos themselves are
+  already local via the push channel; the manifest never downloads anything.
+- **Named wrapper** and **Generic call** retain the IoT Client's meanings.
+
+## Contracts
+
+- Public APIs are synchronous. The app owns scheduling and serializes use
+  with client teardown. No request is retried here: a rebinding-induced
+  `SING_VALIDATE_FALED` rejection is the caller's signal to retry (the tc
+  service's key propagation lags a rebind).
+- Memory comes from the borrowed IoT PAL. cJSON uses the SDK-wide allocator
+  installed by `iot_init`; never install a second set of hooks here.
+- Output structs must be zeroed on entry for the parsers; failures leave no
+  partially parsed output (`album_folder_page_free` runs on every error
+  path). Free pages with the same live client.
+- Preserve `OPRT_ATOP_BUSINESS_ERROR` with the cloud rejection code/message.
+  An accepted envelope is not enough: each result must match its operation's
+  shape. Absent/null/false results are invalid. Strings are never silently
+  truncated — an overlong field fails the whole call with
+  `OPRT_INVALID_RESULT`; a folder name longer than `ALBUM_ITEM_NAME_MAX` is
+  dropped from the page instead (a name the album cannot store on disk is
+  unusable either way).
+- Empty credential fields are tolerated (some providers leave `sk` empty)
+  except `provider`, which decides the URL/auth shape.
+
+## Wire facts (real-device verified in the tuya-agentic-ac79 port)
+
+- Interface versions: `thing.tc.init` and `thing.tc.config.get` are `"2.0"`.
+  `thing.tc.album.folder.item.get` is `"1.0"` — assumed from the reference
+  product firmware, pending real-device alignment; fix
+  `ALBUM_ATOP_VER_FOLDER` if the cloud rejects it.
+- **The body `t` and the URL `t` must carry the same second.** The tc
+  service re-signs with both; a one-second difference returns
+  `SING_VALIDATE_FALED`. `album_call` stamps the body `t` from PAL UTC
+  immediately before `iot_atop_call` re-reads the clock for the URL — same
+  PAL, microseconds apart; a second-boundary straddle surfaces as that same
+  cloud rejection and is retryable by the caller.
+- `nextCursorId` arrives as a number or a numeric string; 0/absent/empty
+  means the last page.
+- Push-side facts for the later event machine (not this layer): fileStorageDl
+  downlink is MQTT `protocol: 64` with `data.reqType == "fileStorageDl"`;
+  device replies go up as `protocol: 65` on the photo-frame product family
+  (19 is the printer family — the tc service dispatches by protocol number);
+  fragments decrypt as `[64B header: ver[4]+iv[16]+reserved[44]][AES-128-CBC
+  body]` keyed by tckey, PKCS7-stripped on the final fragment.
