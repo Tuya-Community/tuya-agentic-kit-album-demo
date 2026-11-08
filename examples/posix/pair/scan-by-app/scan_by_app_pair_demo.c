@@ -63,7 +63,7 @@ int demo_scan_by_app_pair_run(const char *uuid, const char *authkey,
                               const char *product_key, const char *token)
 {
     iot_on_boarding_config_t ob_config = {
-        .timeout_ms       = 120000,
+        .timeout_ms       = 600000,
         .mqtt_disable_tls = true,
         .env              = PROD,
     };

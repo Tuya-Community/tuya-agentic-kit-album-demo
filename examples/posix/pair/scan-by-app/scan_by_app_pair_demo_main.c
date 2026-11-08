@@ -16,9 +16,9 @@
 
 #include "scan_by_app_pair_demo.h"
 
-#define DEFAULT_UUID         "uuid9425d7b7f6060cbc"
-#define DEFAULT_AUTHKEY      "XvROCNN7e9HjaEonGBCnb7BLiinNN1jl"
-#define DEFAULT_PRODUCT_KEY  "50fdsoli99bkgwri"
+#define DEFAULT_UUID         "uuidb3a81ac17fa3be27"
+#define DEFAULT_AUTHKEY      "eYa9W0jCpGULXvv3cyFwhYhiWTfywDIY"
+#define DEFAULT_PRODUCT_KEY  "lf20djvss2mwrwcj"
 
 static void print_usage(const char *prog)
 {
