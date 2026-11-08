@@ -9,6 +9,7 @@ set(AK_SRCS
     ${AK_DIR}/modules/album-client/src/album_client.c
     ${AK_DIR}/modules/album-client/src/album_atop.c
     ${AK_DIR}/modules/album-client/src/album_storage_dl.c
+    ${AK_DIR}/modules/album-client/src/album_dl.c
 
     # rtc-tcp-client (TAI 2.1)
     ${AK_DIR}/modules/rtc-tcp-client/src/tai_attrs.c

@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- album-client — new module for the cloud photo album `tc` channel: `tc.init` skill registration with tckey decoding, fragment-scoped storage credentials, paged cloud folder manifests, and COS/S3/Azure fragment download with tckey AES-128-CBC decryption, with faked-boundary and known-answer contract tests (PR pending).
+- album-client — new module for the cloud photo album `tc` channel: `tc.init` skill registration with tckey decoding, fragment-scoped storage credentials, paged cloud folder manifests, COS/S3/Azure fragment download with tckey AES-128-CBC decryption, and the fileStorageDl event machine (protocol 64 down / 65 up) with app-wired MQTT/worker/publish threads, all with offline contract tests (PR pending).
 - Examples — `workflow_variables_demo` sends sequential `chat`, `generate-img`, and `decide` Events with plain-text, saved-image, and boolean-result JSON responses (PR pending).
 - biz-client — typed AI role management, language/timbre queries, POSIX and ESP-IDF examples, and bilingual API documentation (#47).
 - iot-client — `iot_get_binding_status()` queries `tuya.device.info.sync` with saved credentials, without an IoT client (#44).

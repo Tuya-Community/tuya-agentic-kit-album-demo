@@ -250,6 +250,7 @@ set(ALBUM_CLIENT_SOURCES
     "${ALBUM_CLIENT_DIR}/src/album_client.c"
     "${ALBUM_CLIENT_DIR}/src/album_atop.c"
     "${ALBUM_CLIENT_DIR}/src/album_storage_dl.c"
+    "${ALBUM_CLIENT_DIR}/src/album_dl.c"
 )
 add_library(tuya_album_client STATIC ${ALBUM_CLIENT_SOURCES})
 target_include_directories(tuya_album_client
@@ -324,7 +325,9 @@ if(AGENTIC_KIT_BUILD_TESTS AND AGENTIC_KIT_ENABLE_PROJECT_TESTS)
     # Album-client ATOP contract tests: the public ATOP boundary is faked so
     # tckey decoding, shape validation and the body-"t" rule are checked
     # without network credentials or a subprocess.
-    add_executable(album_atop_test ${ALBUM_CLIENT_SOURCES}
+    add_executable(album_atop_test
+        "${ALBUM_CLIENT_DIR}/src/album_client.c"
+        "${ALBUM_CLIENT_DIR}/src/album_atop.c"
         "${ALBUM_CLIENT_DIR}/test/album_atop_test.c")
     target_include_directories(album_atop_test PRIVATE
         "${ALBUM_CLIENT_DIR}/include" "${IOT_CLIENT_DIR}/include"
@@ -339,7 +342,10 @@ if(AGENTIC_KIT_BUILD_TESTS AND AGENTIC_KIT_ENABLE_PROJECT_TESTS)
 
     # Fragment download/decrypt: known-answer signatures and encrypted-vector
     # round trips, all offline (the TLS transport is exercised on-device).
-    add_executable(album_storage_dl_test ${ALBUM_CLIENT_SOURCES}
+    add_executable(album_storage_dl_test
+        "${ALBUM_CLIENT_DIR}/src/album_client.c"
+        "${ALBUM_CLIENT_DIR}/src/album_atop.c"
+        "${ALBUM_CLIENT_DIR}/src/album_storage_dl.c"
         "${ALBUM_CLIENT_DIR}/test/album_storage_dl_test.c")
     target_include_directories(album_storage_dl_test PRIVATE
         "${ALBUM_CLIENT_DIR}/include" "${ALBUM_CLIENT_DIR}/src"
@@ -352,6 +358,22 @@ if(AGENTIC_KIT_BUILD_TESTS AND AGENTIC_KIT_ENABLE_PROJECT_TESTS)
         target_link_libraries(album_storage_dl_test PRIVATE m)
     endif()
     add_test(NAME album_storage_dl_test COMMAND album_storage_dl_test)
+
+    # fileStorageDl event machine: ATOP, publish and storage boundaries all
+    # faked; fragment fetching injected, so every event path runs offline.
+    add_executable(album_dl_test ${ALBUM_CLIENT_SOURCES}
+        "${ALBUM_CLIENT_DIR}/test/album_dl_test.c")
+    target_include_directories(album_dl_test PRIVATE
+        "${ALBUM_CLIENT_DIR}/include" "${ALBUM_CLIENT_DIR}/src"
+        "${IOT_CLIENT_DIR}/include"
+        "${PAL_DIR}" "${COMMON_DIR}" "${cjson_source_dir}")
+    target_compile_options(album_dl_test PRIVATE -Wall -Wextra -Werror)
+    target_link_libraries(album_dl_test PRIVATE
+        ${AGENTIC_KIT_CJSON_TARGET} agentic_kit_common)
+    if(UNIX)
+        target_link_libraries(album_dl_test PRIVATE m)
+    endif()
+    add_test(NAME album_dl_test COMMAND album_dl_test)
 
     set(AI_TCP_TESTS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/modules/rtc-tcp-client/test")
     set(IOT_CLIENT_TESTS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/modules/iot-client/test")

@@ -150,6 +150,85 @@ int album_storage_download_fragment(album_client_t *client,
                                     uint8_t *buf, size_t buf_cap,
                                     uint8_t **plain, size_t *plain_len);
 
+/* =========================================================================
+ * fileStorageDl event machine (MQTT protocol 64 down, protocol 65 up)
+ * ========================================================================= */
+
+/* Wire limits (see CONTEXT.md); title truncation is the documented cloud
+ * contract for this one field. Queue depths are ring sizes: a depth-N queue
+ * holds N-1 items (one slot trades for the empty/full distinction). */
+#define ALBUM_DL_MAX_TITLE          128
+#define ALBUM_DL_MAX_PREFIX_WIRE    16   /* doc: prefix <= 16 bytes */
+#define ALBUM_DL_MAX_META_WIRE      64   /* doc: meta <= 64 bytes */
+#define ALBUM_DL_EVENT_QUEUE_DEPTH  4
+#define ALBUM_DL_REPLY_QUEUE_DEPTH  32
+
+/** Fragment fetch seam. Same contract as album_storage_download_fragment;
+ *  NULL = the real download. Injectable for offline tests. */
+typedef int (*album_fetch_fn)(void *ud, const album_storage_config_t *cfg,
+                              const uint8_t tckey[ALBUM_TC_KEY_LEN],
+                              const char *frag_fn, uint8_t *buf, size_t buf_cap,
+                              uint8_t **plain, size_t *plain_len);
+
+typedef struct {
+    album_skill_t skill;        /* capability set registered via tc.init */
+    uint8_t      *dl_buf;       /* fragment working buffer,
+                                   >= album_dl_buffer_size(skill.max_fs) */
+    size_t        dl_buf_cap;
+
+    /* Storage boundary: protocol -> app-owned album store. Required. */
+    int  (*store_save)(void *ud, const char *realFn, const uint8_t *data,
+                       size_t len, const char *prefix, const char *meta,
+                       const char *title);          /* 0 = saved */
+    int  (*store_delete)(void *ud, const char *realFn); /* 0 = deleted */
+    int  (*store_exists)(void *ud, const char *realFn); /* 1 = present else 0 */
+    /* Supplies the {prefix, meta} record a cloud-pushed file was saved with
+     * (device-initiated delete reports echo them). NULL = no records. */
+    int  (*store_get_record)(void *ud, const char *realFn,
+                             char *prefix, size_t prefix_cap,
+                             char *meta, size_t meta_cap); /* 0 = found */
+
+    album_fetch_fn fetch_fragment;  /* NULL = real download */
+    void          *ud;
+} album_dl_config_t;
+
+typedef struct album_dl_ctx album_dl_ctx_t;
+
+/**
+ * @brief Register the tc channel (one tc.init attempt — the caller owns
+ *        retry policy) and arm the event machine.
+ *
+ * Copies `cfg` by value; the buffer and callbacks stay caller-owned and must
+ * outlive the context. Fails (without leaving a context behind) when tc.init
+ * fails or the storage callbacks are missing.
+ */
+int  album_dl_start(album_client_t *client, const album_dl_config_t *cfg,
+                    album_dl_ctx_t **out);
+void album_dl_stop(album_dl_ctx_t *ctx);
+
+/** MQTT-thread hook (from iot_client's message_callback): filters
+ *  protocol-64 fileStorageDl frames and enqueues them; everything else is
+ *  ignored. Never blocks on the network. */
+void album_dl_mqtt_message(album_dl_ctx_t *ctx, const char *topic,
+                           size_t topic_len, const uint8_t *data,
+                           size_t data_len);
+
+/** Worker hook: handle at most ONE pending event (downloads may block for
+ *  seconds). Returns 1 when an event was handled, 0 when idle, <0 on
+ *  internal errors (the event is still consumed). Poll with pal->sleep_ms
+ *  when idle. */
+int album_dl_process(album_dl_ctx_t *ctx);
+
+/** Main-thread hook: pump queued replies through iot_client_publish().
+ *  Returns the first publish error (reply kept at the queue head for the
+ *  next pump); 0 when drained or nothing to do. */
+int album_dl_poll_publish(album_dl_ctx_t *ctx);
+
+/** Device-initiated delete report for a cloud-pushed file. Needs the
+ *  {prefix, meta} record from store_get_record; files without one (local
+ *  or AI-generated) have nothing to report. */
+int album_dl_report_delete(album_dl_ctx_t *ctx, const char *realFn);
+
 #ifdef __cplusplus
 }
 #endif

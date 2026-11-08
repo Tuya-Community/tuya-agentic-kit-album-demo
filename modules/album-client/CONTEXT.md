@@ -78,6 +78,31 @@ event machine, disk layout, and display.
   to peer close (`Connection: close`), with Content-Length cross-checked in
   the parse step. No application-layer retry: any fragment failure fails the
   whole file, per the product contract.
+- **Event machine** (`album_dl.c`): three app-wired roles, no module threads
+  — `album_dl_mqtt_message` (MQTT thread: filter protocol-64 frames, enqueue
+  raw text), `album_dl_process` (worker: one event per call; `uploaded` may
+  block on downloads for seconds), `album_dl_poll_publish` (main loop: pump
+  replies through `iot_client_publish`). Never publish from the MQTT
+  callback — coreMQTT is not reentrant. Rings trade one slot for empty/full
+  (depth N holds N-1); a failed publish keeps its reply at the queue head
+  and is retried on the next pump, a dropped event is gone (both ac79
+  lessons). `album_dl_start` performs exactly one tc.init — retry policy
+  (rebind-induced key lag surfaces as a rejection) belongs to the caller.
+- Reply envelope: `{"protocol":65,"t":<PAL s>,"data":{reqType:"fileStorageDl",
+  sid (string-mirrored), event, code, prefix?, realFn?, meta?}}`. Every
+  reply carries reqType/sid/prefix — the per-file query/delete replies
+  include them too (the product doc abbreviates those examples; assuming
+  the full envelope is harmless and matches the other replies). The
+  device-initiated delete report carries prefix/meta from the persisted
+  record and no sid.
+- uploaded handling: per-fragment config.get (fragment-scoped credentials),
+  single fragment zero-copy from the working buffer, multi-fragment
+  assembled up to maxFs; JPEG SOI / mp4 ftyp magic check before store_save;
+  video rejected when the skill did not declare mp4; realFn and fragment
+  names are leaf-only (no '/', no '..'), realFn capped at the album name
+  limit; title is the one field truncated (not rejected) per the documented
+  cloud contract. Unknown events are consumed silently (forward
+  compatibility), unhandled-but-known ones log a warning.
 - Push-side facts for the later event machine (not this layer): fileStorageDl
   downlink is MQTT `protocol: 64` with `data.reqType == "fileStorageDl"`;
   device replies go up as `protocol: 65` on the photo-frame product family
