@@ -389,7 +389,7 @@ static void *album_worker(void *arg)
     album_dl_config_t cfg;
     memset(&cfg, 0, sizeof(cfg));
     cfg.skill.resolution = "1920*1080";
-    cfg.skill.max_fs = 512u * 1024u;
+    cfg.skill.max_fs = 2u * 1024u * 1024u;
     cfg.skill.max_fc = MAX_PHOTOS;
     cfg.dl_buf_cap = album_dl_buffer_size(cfg.skill.max_fs);
     cfg.dl_buf = (uint8_t *)pal->malloc(cfg.dl_buf_cap);
