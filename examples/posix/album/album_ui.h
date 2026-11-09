@@ -9,7 +9,8 @@
  *
  * Routes: / (embedded viewer page), /api/state (device snapshot JSON),
  * /photo/<name> (album file), POST /api/set?dp=N&value=V (local brightness/
- * screen changes, applied by the main loop), POST /api/delete?name=N.
+ * screen changes, applied by the main loop), POST /api/play?name=N (local
+ * point-play: jump the slideshow), POST /api/delete?name=N.
  */
 typedef struct {
     /* Fill buf with the state snapshot JSON; return length or -1. */
@@ -18,6 +19,8 @@ typedef struct {
     int (*set_dp)(uint8_t dp, const char *value);
     /* Queue a local delete (device-side, reported to the cloud); 0 = queued. */
     int (*delete_photo)(const char *name);
+    /* Queue a local point-play (slideshow jumps to this photo); 0 = queued. */
+    int (*play_photo)(const char *name);
     const char *(*album_dir)(void);
 } album_ui_cbs_t;
 

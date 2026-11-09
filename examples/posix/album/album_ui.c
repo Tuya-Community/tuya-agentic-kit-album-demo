@@ -278,6 +278,16 @@ static void handle(int fd)
         respond(fd, 204, "text/plain", "", 0);
         return;
     }
+    if (!strcmp(method, "POST") && !strcmp(path, "/api/play") && query) {
+        char name[80];
+        if (query_param(query, "name", name, sizeof(name)) != 0 || !valid_name(name) ||
+            !s_cbs.play_photo || s_cbs.play_photo(name) != 0) {
+            respond(fd, 400, "text/plain", "rejected", 8);
+            return;
+        }
+        respond(fd, 204, "text/plain", "", 0);
+        return;
+    }
     if (!strcmp(method, "POST") && !strcmp(path, "/api/delete") && query) {
         char name[80];
         if (query_param(query, "name", name, sizeof(name)) != 0 || !valid_name(name) ||

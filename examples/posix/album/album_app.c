@@ -136,7 +136,7 @@ static void show_refresh_local(void)
 
 /* ---- viewer (UI) actions: queued here, applied on the main loop --------- */
 
-enum { UI_ACT_SET_DP = 0, UI_ACT_DELETE = 1 };
+enum { UI_ACT_SET_DP = 0, UI_ACT_DELETE = 1, UI_ACT_PLAY = 2 };
 
 typedef struct {
     uint8_t kind;
@@ -181,6 +181,14 @@ static int ui_cb_delete(const char *name)
 {
     if (!name || !name[0] || strlen(name) > ALBUM_ITEM_NAME_MAX) return -1;
     ui_action_t a = { .kind = UI_ACT_DELETE };
+    snprintf(a.name, sizeof(a.name), "%s", name);
+    return ui_queue(&a);
+}
+
+static int ui_cb_play(const char *name)
+{
+    if (!name || !name[0] || strlen(name) > ALBUM_ITEM_NAME_MAX) return -1;
+    ui_action_t a = { .kind = UI_ACT_PLAY };
     snprintf(a.name, sizeof(a.name), "%s", name);
     return ui_queue(&a);
 }
@@ -575,6 +583,7 @@ int album_app_run(const char *devid, const char *secret_key,
         .snapshot     = ui_cb_snapshot,
         .set_dp       = ui_cb_set_dp,
         .delete_photo = ui_cb_delete,
+        .play_photo   = ui_cb_play,
         .album_dir    = ui_cb_album_dir,
     };
     album_ui_start(8080, &ui_cbs);
@@ -675,6 +684,10 @@ int album_app_run(const char *devid, const char *secret_key,
                     if (g_dl) album_dl_report_delete(g_dl, a.name);
                     show_refresh_local();
                 }
+            } else if (a.kind == UI_ACT_PLAY) {
+                pend_lock();
+                snprintf(g_pend.play_file, sizeof(g_pend.play_file), "%s", a.name);
+                pend_unlock();
             }
         }
         if ((uint64_t)time(NULL) != g_show.snap_sec) {
