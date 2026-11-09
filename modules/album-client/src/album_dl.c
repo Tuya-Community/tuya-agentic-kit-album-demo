@@ -300,6 +300,9 @@ static int handle_uploaded(album_dl_ctx_t *ctx, const cJSON *data)
             if (!assembled) { rc = OPRT_MALLOC_FAILED; break; }
         }
         if (assembled_len + part_len > ctx->cfg.skill.max_fs) {
+            log_tag_warn("album", "assembled payload %u+%u exceeds max_fs %u; rejecting",
+                         (unsigned)assembled_len, (unsigned)part_len,
+                         (unsigned)ctx->cfg.skill.max_fs);
             rc = OPRT_INVALID_PARAMETER;
             break;
         }
