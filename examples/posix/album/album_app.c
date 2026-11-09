@@ -662,9 +662,14 @@ int album_app_run(const char *devid, const char *secret_key,
                     if (nv.value.integer < 0) nv.value.integer = 0;
                     if (nv.value.integer > 100) nv.value.integer = 100;
                 }
-                iot_dp_set(g_iot, a.dp, &nv);
-                iot_dp_report(g_iot, a.dp, &nv);
-                printf("[%s] local change: DP %u -> %s\n", TAG, a.dp, a.val);
+                int set_rc = iot_dp_set(g_iot, a.dp, &nv);
+                if (set_rc == OPRT_OK) {
+                    iot_dp_report(g_iot, a.dp, &nv);
+                    printf("[%s] local change: DP %u -> %s\n", TAG, a.dp, a.val);
+                } else {
+                    printf("[%s] local change rejected: DP %u (rc=%d)\n",
+                           TAG, a.dp, set_rc);
+                }
             } else if (a.kind == UI_ACT_DELETE) {
                 if (album_store_delete(NULL, a.name) == 0) {
                     if (g_dl) album_dl_report_delete(g_dl, a.name);
@@ -674,6 +679,8 @@ int album_app_run(const char *devid, const char *secret_key,
         }
         if ((uint64_t)time(NULL) != g_show.snap_sec) {
             g_show.snap_sec = (uint64_t)time(NULL);
+            /* Worker-thread saves don't notify this loop: re-read the store. */
+            show_refresh_local();
             ui_snapshot_build();
         }
 
