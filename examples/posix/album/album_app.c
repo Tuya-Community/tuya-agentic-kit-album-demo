@@ -68,7 +68,8 @@ static album_dl_ctx_t *g_dl;
 /* ---- cross-thread pending work (mutex-guarded, consumed on main) -------- */
 static struct {
     void *mutex;
-    uint16_t echo_mask;          /* DP ids to echo                       */
+    uint8_t echo_dps[8];         /* DP ids to echo (any id)              */
+    int    echo_count;
     int query_all;               /* protocol 31 -> full report           */
     int report_album;            /* report 102 (+21 when non-empty)      */
     char album_id[ALBUM_ITEM_NAME_MAX + 1];
@@ -83,7 +84,10 @@ static void pend_unlock(void) { tai_pal_posix()->mutex_unlock(g_pend.mutex); }
 static void pend_echo(uint8_t dp)
 {
     pend_lock();
-    g_pend.echo_mask |= (uint16_t)(1u << dp);
+    if (g_pend.echo_count < (int)(sizeof(g_pend.echo_dps) /
+                                  sizeof(g_pend.echo_dps[0]))) {
+        g_pend.echo_dps[g_pend.echo_count++] = dp;
+    }
     pend_unlock();
 }
 
@@ -674,8 +678,10 @@ int album_app_run(const char *devid, const char *secret_key,
         }
 
         pend_lock();
-        uint16_t echo = g_pend.echo_mask;
-        g_pend.echo_mask = 0;
+        uint8_t echo[8];
+        int echo_n = g_pend.echo_count;
+        memcpy(echo, g_pend.echo_dps, sizeof(echo));
+        g_pend.echo_count = 0;
         int query_all = g_pend.query_all; g_pend.query_all = 0;
         int report_album = g_pend.report_album; g_pend.report_album = 0;
         char album_id[ALBUM_ITEM_NAME_MAX + 1];
@@ -690,19 +696,11 @@ int album_app_run(const char *devid, const char *secret_key,
             printf("[%s] protocol 31 -> full report\n", TAG);
             iot_dp_report_all(g_iot);
         }
-        while (echo) {
-            uint8_t dp = 16;
-            uint16_t bit = 0;
-            for (uint8_t d = 0; d < 16; ++d) {
-                bit = (uint16_t)(1u << d);
-                if (echo & bit) { dp = d; break; }
-            }
-            if (dp == 16) break;
-            echo &= (uint16_t)~bit;
+        for (int i = 0; i < echo_n; ++i) {
             iot_dp_value_t cur;
-            if (iot_dp_get(g_iot, dp, &cur) == OPRT_OK) {
-                iot_dp_report(g_iot, dp, &cur);
-                printf("[%s] echoed DP %u\n", TAG, dp);
+            if (iot_dp_get(g_iot, echo[i], &cur) == OPRT_OK) {
+                iot_dp_report(g_iot, echo[i], &cur);
+                printf("[%s] echoed DP %u\n", TAG, echo[i]);
             }
         }
         if (revert) {
