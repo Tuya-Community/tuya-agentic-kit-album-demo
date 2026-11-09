@@ -491,7 +491,8 @@ static void on_signal(int sig) { (void)sig; g_running = 0; }
 /* ---- main loop ------------------------------------------------------------ */
 
 int album_app_run(const char *devid, const char *secret_key,
-                  const char *local_key, const char *album_dir)
+                  const char *local_key, const char *album_dir,
+                  const char *schema_id)
 {
     signal(SIGINT, on_signal);
     signal(SIGTERM, on_signal);
@@ -525,6 +526,7 @@ int album_app_run(const char *devid, const char *secret_key,
         .message_callback = on_mqtt_message,
         .reset_callback = on_reset,
         .schema = schema ? schema : DEFAULT_SCHEMA,
+        .schema_id = (schema_id && schema_id[0]) ? schema_id : NULL,
         .dp_state = dp_state,
     };
     strncpy(cfg.devid, devid, sizeof(cfg.devid) - 1);

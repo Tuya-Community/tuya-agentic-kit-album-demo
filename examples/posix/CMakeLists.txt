@@ -113,7 +113,7 @@ add_executable(album_demo
 target_include_directories(album_demo PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/album"
     "${CMAKE_CURRENT_SOURCE_DIR}/../..")
-target_link_libraries(album_demo PRIVATE tuya_iot_client tuya_album_client)
+target_link_libraries(album_demo PRIVATE tuya_iot_client tuya_album_client qrcodegen)
 
 # -- ota-demo ----------------------------------------------------------------
 add_executable(ota_demo

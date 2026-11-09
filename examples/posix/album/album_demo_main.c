@@ -1,43 +1,219 @@
 /**
  * @file album_demo_main.c
- * @brief Entry point for the PC photo album demo.
+ * @brief Entry point for the PC photo album demo, with QR provisioning.
  *
- * Run an activated device as a cloud photo frame: App-pushed photos land in
- * the album directory, the frame DP set (slideshow/screen/brightness/
- * schedule/cloud-album) is wired to the cloud, and the terminal log plays
- * the slideshow until the web viewer (later phase) takes over displaying.
- *
- * Usage:
+ * Three ways in:
+ *   ./album_demo                          pair with the built-in test
+ *                                         authorization code (QR in the
+ *                                         terminal, scan with the app),
+ *                                         or reuse saved credentials
+ *   ./album_demo --pair                   force re-pairing (drops saved
+ *                                         credentials first)
  *   ./album_demo <devid> <secret_key> <local_key> [album_dir]
+ *                                         run with activated credentials
  *
- * Get the credentials from the activation demo (examples/posix/pair/
- * api-activate). The album dir defaults to ./album; DP state persists as
- * album_dp_state.json / album_schema.json next to the binary.
+ * Activation stores devid/secret_key/local_key/schema_id in
+ * album_creds.json (and the product schema in album_schema.json), so the
+ * second run skips pairing and boots straight into the frame.
  */
+
+#include "album_app.h"
+#include "cJSON.h"
+#include "iot_client.h"
+#include "qrcodegen.h"
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
-#include "album_app.h"
+/* Test authorization codes for the photo-frame product (platform-issued,
+ * same committed-defaults pattern as the scan-by-app demo). */
+#define DEFAULT_UUID        "uuid8d3faf02d8b795c0"
+#define DEFAULT_AUTHKEY     "ASIUMe5rtKQdm0X4wt0OxY6uBdUdAZdp"
+#define DEFAULT_PRODUCT_KEY "lf20djvss2mwrwcj"
+
+#define CREDS_FILE  "album_creds.json"
+#define SCHEMA_FILE "album_schema.json"
+
+/* -- tiny credential store ------------------------------------------------- */
+
+static int creds_save(const iot_client_t *client)
+{
+    cJSON *root = cJSON_CreateObject();
+    if (!root) return -1;
+    cJSON_AddStringToObject(root, "devid", client->devid);
+    cJSON_AddStringToObject(root, "secret_key", client->secret_key);
+    cJSON_AddStringToObject(root, "local_key", client->local_key);
+    cJSON_AddStringToObject(root, "schema_id", client->schema_id);
+    char *text = cJSON_PrintUnformatted(root);
+    cJSON_Delete(root);
+    if (!text) return -1;
+
+    char tmp[64];
+    snprintf(tmp, sizeof(tmp), "%s.tmp", CREDS_FILE);
+    FILE *f = fopen(tmp, "w");
+    int ok = -1;
+    if (f) {
+        ok = (fputs(text, f) != EOF) ? 0 : -1;
+        fclose(f);
+        if (rename(tmp, CREDS_FILE) != 0) {
+            remove(CREDS_FILE);
+            ok = rename(tmp, CREDS_FILE);
+        }
+    }
+    cJSON_free(text);
+    return ok;
+}
+
+static int creds_load(char *devid, char *secret, char *local, char *schema_id)
+{
+    FILE *f = fopen(CREDS_FILE, "r");
+    if (!f) return -1;
+    char buf[8192];
+    size_t n = fread(buf, 1, sizeof(buf) - 1, f);
+    fclose(f);
+    buf[n] = '\0';
+
+    cJSON *root = cJSON_Parse(buf);
+    if (!root) return -1;
+    const cJSON *v;
+    const char *fields[] = { "devid", "secret_key", "local_key", "schema_id" };
+    char *dsts[] = { devid, secret, local, schema_id };
+    int ok = 0;
+    for (int i = 0; i < 4; ++i) {
+        v = cJSON_GetObjectItemCaseSensitive(root, fields[i]);
+        if (!cJSON_IsString(v) || !v->valuestring[0]) { ok = -1; break; }
+        strcpy(dsts[i], v->valuestring);
+    }
+    cJSON_Delete(root);
+    return ok;
+}
+
+/* -- QR pairing (scan-by-app pattern) -------------------------------------- */
+
+static void print_qr_terminal(const uint8_t qrcode[])
+{
+    int size = qrcodegen_getSize(qrcode);
+    int quiet = 2;
+    for (int y = -quiet; y < size + quiet; y += 2) {
+        for (int x = -quiet; x < size + quiet; x++) {
+            bool top    = qrcodegen_getModule(qrcode, x, y);
+            bool bottom = (y + 1 < size + quiet)
+                              ? qrcodegen_getModule(qrcode, x, y + 1)
+                              : false;
+            if (top && bottom)      fputs("\xe2\x96\x88", stdout);
+            else if (top)           fputs("\xe2\x96\x80", stdout);
+            else if (bottom)        fputs("\xe2\x96\x84", stdout);
+            else                    fputc(' ', stdout);
+        }
+        fputc('\n', stdout);
+    }
+}
+
+static int pair_and_save(void)
+{
+    if (iot_init_default() != OPRT_OK) return -1;
+
+    iot_on_boarding_config_t ob = {0};
+    ob.timeout_ms = 600000;          /* ten minutes to find the app */
+    ob.mqtt_disable_tls = true;      /* bring-up profile, as scan-by-app */
+    ob.env = PROD;
+    strcpy((char *)ob.uuid, DEFAULT_UUID);
+    strcpy((char *)ob.authkey, DEFAULT_AUTHKEY);
+    strcpy((char *)ob.product_key, DEFAULT_PRODUCT_KEY);
+
+    iot_qrcode_request_t qr_req = {0};
+    qr_req.uuid = ob.uuid;
+    qr_req.authkey = ob.authkey;
+    qr_req.app_id = "";
+    qr_req.type = 1;
+    qr_req.env = ob.env;
+    char qr_url[256] = {0};
+    if (iot_get_qrcode_info(&qr_req, qr_url, sizeof(qr_url)) != OPRT_OK) {
+        fprintf(stderr, "qrcode info failed\n");
+        return -1;
+    }
+
+    printf("=== Pairing: scan this QR with the Tuya app ===\n\n%s\n\n", qr_url);
+    static uint8_t qr_buf[qrcodegen_BUFFER_LEN_MAX];
+    static uint8_t tmp_buf[qrcodegen_BUFFER_LEN_MAX];
+    if (qrcodegen_encodeText(qr_url, tmp_buf, qr_buf, qrcodegen_Ecc_LOW,
+                             qrcodegen_VERSION_MIN, qrcodegen_VERSION_MAX,
+                             qrcodegen_Mask_AUTO, true)) {
+        print_qr_terminal(qr_buf);
+        printf("\n");
+    }
+
+    printf("waiting for the app to scan (up to 10 min)...\n");
+    iot_client_t *client = iot_client_init_on_boarding(&ob);
+    if (!client) {
+        fprintf(stderr, "on-boarding failed\n");
+        return -1;
+    }
+
+    printf("=== Activated ===\n"
+           "  devid      : %s\n"
+           "  schema_id  : %s\n",
+           client->devid, client->schema_id);
+
+    /* Keep the product schema the activation fetched, so the steady-state
+     * boot restores the real DP definitions instead of the compiled-in set. */
+    if (client->schema && client->schema[0]) {
+        char tmp[64];
+        snprintf(tmp, sizeof(tmp), "%s.tmp", SCHEMA_FILE);
+        FILE *f = fopen(tmp, "w");
+        if (f) {
+            fputs(client->schema, f);
+            fclose(f);
+            if (rename(tmp, SCHEMA_FILE) != 0) {
+                remove(SCHEMA_FILE);
+                rename(tmp, SCHEMA_FILE);
+            }
+        }
+    }
+    int rc = creds_save(client);
+    iot_client_deinit(client);
+    printf(rc == 0 ? "credentials saved to %s\n" : "credentials save FAILED\n", CREDS_FILE);
+    return rc;
+}
+
+/* ------------------------------------------------------------------------- */
 
 int main(int argc, char *argv[])
 {
-    if (argc < 4) {
-        fprintf(stderr,
-                "Usage: %s <devid> <secret_key> <local_key> [album_dir]\n"
-                "  (get these from the activation demo's output)\n",
-                argv[0]);
-        return 1;
+    char devid[64] = {0}, secret[64] = {0}, local[64] = {0}, schema_id[80] = {0};
+    const char *album_dir = "album";
+    int have_creds = 0;
+    int want_pair = 0;
+    int argp = 1;
+
+    if (argc >= 2 && !strcmp(argv[1], "--pair")) {
+        want_pair = 1;
+        argp = 2;
+    }
+    if (argc - argp >= 3) {
+        snprintf(devid, sizeof(devid), "%s", argv[argp]);
+        snprintf(secret, sizeof(secret), "%s", argv[argp + 1]);
+        snprintf(local, sizeof(local), "%s", argv[argp + 2]);
+        if (argc - argp >= 4) album_dir = argv[argp + 3];
+        have_creds = 1;
+    } else {
+        if (argc - argp >= 1) album_dir = argv[argp];
+        if (!want_pair) {
+            have_creds = (creds_load(devid, secret, local, schema_id) == 0);
+            if (have_creds) printf("using saved credentials (%s)\n", CREDS_FILE);
+        }
     }
 
-    const char *devid      = argv[1];
-    const char *secret_key = argv[2];
-    const char *local_key  = argv[3];
-    const char *album_dir  = (argc >= 5) ? argv[4] : "album";
-
     printf("=== PC photo album demo ===\n");
-    printf("devid    : %s\n", devid);
-    printf("album    : %s\n\n", album_dir);
+    printf("album    : %s\n", album_dir);
 
-    return album_app_run(devid, secret_key, local_key, album_dir);
+    if (!have_creds || want_pair) {
+        if (want_pair) remove(CREDS_FILE);
+        if (pair_and_save() != 0) return 1;
+        if (creds_load(devid, secret, local, schema_id) != 0) return 1;
+    }
+
+    printf("devid    : %s\n\n", devid);
+    return album_app_run(devid, secret, local, album_dir, schema_id);
 }
