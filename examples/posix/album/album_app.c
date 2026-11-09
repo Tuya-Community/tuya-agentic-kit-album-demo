@@ -1,7 +1,7 @@
 /**
  * @file album_app.c
  * @brief PC photo album device application: DP glue for the frame product
- *        (21/22/32/98/100/101/102), the fileStorageDl worker, cloud album
+ *        (21/22/32/8/37/101/102), the fileStorageDl worker, cloud album
  *        manifest fetch, and the terminal slideshow.
  *
  * Threading (per the album-client contract):
@@ -32,12 +32,14 @@ extern const pal_t *tai_pal_posix(void);
 
 #define TAG "album-app"
 
-/* Product DP map (cloud PID must match; see docs in the repo root plan). */
+/* Product DP map (cloud PID must match; see docs in the repo root plan).
+ * This PID's schema has no 98/100, so screen/brightness ride the closest
+ * existing DPs (the SDK does not enforce the schema's "ro" mode on 8). */
 #define DP_SLIDESHOW_SWITCH   21   /* bool  rw  echo                 */
 #define DP_SLIDESHOW_INTERVAL 22   /* value rw  echo, 3..86400 s     */
 #define DP_PLAY_FILE          32   /* string wr  one-shot, no echo   */
-#define DP_SCREEN_SWITCH      98   /* bool  rw  boot always on       */
-#define DP_BRIGHTNESS         100  /* value rw  echo, 0..100         */
+#define DP_SCREEN_SWITCH      8    /* bool  ro  boot always on       */
+#define DP_BRIGHTNESS         37   /* value rw  echo, 0..100         */
 #define DP_SCREEN_SCHEDULE    101  /* string rw  JSON, invalid->revert */
 #define DP_CLOUD_ALBUM        102  /* string rw  fetch, then report  */
 
@@ -46,8 +48,8 @@ static const char *DEFAULT_SCHEMA =
     "{\"mode\":\"rw\",\"property\":{\"type\":\"bool\"},\"id\":21,\"type\":\"obj\"},"
     "{\"mode\":\"rw\",\"property\":{\"min\":3,\"max\":86400,\"scale\":0,\"step\":1,\"type\":\"value\"},\"id\":22,\"type\":\"obj\"},"
     "{\"mode\":\"wr\",\"property\":{\"maxlen\":64,\"type\":\"string\"},\"id\":32,\"type\":\"obj\"},"
-    "{\"mode\":\"rw\",\"property\":{\"type\":\"bool\"},\"id\":98,\"type\":\"obj\"},"
-    "{\"mode\":\"rw\",\"property\":{\"min\":0,\"max\":100,\"scale\":0,\"step\":1,\"type\":\"value\"},\"id\":100,\"type\":\"obj\"},"
+    "{\"mode\":\"rw\",\"property\":{\"type\":\"bool\"},\"id\":8,\"type\":\"obj\"},"
+    "{\"mode\":\"rw\",\"property\":{\"min\":0,\"max\":99999,\"scale\":0,\"step\":1,\"type\":\"value\"},\"id\":37,\"type\":\"obj\"},"
     "{\"mode\":\"rw\",\"property\":{\"maxlen\":64,\"type\":\"string\"},\"id\":101,\"type\":\"obj\"},"
     "{\"mode\":\"rw\",\"property\":{\"maxlen\":64,\"type\":\"string\"},\"id\":102,\"type\":\"obj\"}"
     "]";
@@ -205,7 +207,7 @@ static void ui_snapshot_build(void)
     iot_dp_value_t v;
     const struct { uint8_t dp; const char *key; } map[] = {
         {DP_SLIDESHOW_SWITCH, "21"}, {DP_SLIDESHOW_INTERVAL, "22"},
-        {DP_SCREEN_SWITCH, "98"},    {DP_BRIGHTNESS, "100"},
+        {DP_SCREEN_SWITCH, "8"},     {DP_BRIGHTNESS, "37"},
         {DP_SCREEN_SCHEDULE, "101"}, {DP_CLOUD_ALBUM, "102"},
     };
     for (size_t i = 0; i < sizeof(map) / sizeof(map[0]); ++i) {
@@ -545,7 +547,7 @@ int album_app_run(const char *devid, const char *secret_key,
     iot_dp_set_schema_update_callback(g_iot, on_schema_update, NULL);
 
     /* First boot defaults (dirtied, so the first report_all carries them).
-     * Screen power (98) is never restored: boot is always screen-on. */
+     * Screen power (DP 8) is never restored: boot is always screen-on. */
     iot_dp_value_t v;
     if (!dp_state) {
         v.type = IOT_DP_TYPE_BOOL;   v.value.boolean = true;            iot_dp_set(g_iot, DP_SLIDESHOW_SWITCH, &v);
@@ -579,7 +581,7 @@ int album_app_run(const char *devid, const char *secret_key,
         return 1;
     }
 
-    printf("[%s] running: DPs 21/22/32/98/100/101/102, fileStorageDl pushes, cloud albums\n", TAG);
+    printf("[%s] running: DPs 21/22/32/8/37/101/102, fileStorageDl pushes, cloud albums\n", TAG);
 
     int connected = 0;
     int did_boot_resume = 0;
