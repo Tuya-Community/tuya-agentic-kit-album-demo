@@ -33,6 +33,9 @@ typedef struct {
 
 #define MAX_RECORDS 512
 
+/* The store's own index lives in the album dir; never treat it as a photo. */
+#define ALBUM_STORE_INDEX_FILE "index.json"
+
 static struct {
     album_store_cfg_t cfg;
     record_t  rec[MAX_RECORDS];
@@ -67,7 +70,7 @@ static void path_of(char *out, size_t cap, const char *name, const char *suffix)
 static int index_write_locked(void)
 {
     char tmp[300];
-    path_of(tmp, sizeof(tmp), "index.json", ".tmp");
+    path_of(tmp, sizeof(tmp), ALBUM_STORE_INDEX_FILE, ".tmp");
 
     cJSON *root = cJSON_CreateObject();
     cJSON *records = cJSON_AddObjectToObject(root, "records");
@@ -91,7 +94,7 @@ static int index_write_locked(void)
     cJSON_free(text);
     if (ok == 0) {
         char final[300];
-        path_of(final, sizeof(final), "index.json", NULL);
+        path_of(final, sizeof(final), ALBUM_STORE_INDEX_FILE, NULL);
         if (rename(tmp, final) != 0) {
             remove(final);
             if (rename(tmp, final) != 0) ok = -1;
@@ -105,7 +108,7 @@ static int index_write_locked(void)
 static void index_load(void)
 {
     char path[300];
-    path_of(path, sizeof(path), "index.json", NULL);
+    path_of(path, sizeof(path), ALBUM_STORE_INDEX_FILE, NULL);
     FILE *f = fopen(path, "r");
     if (!f) return;
     char buf[64 * 1024];
@@ -121,6 +124,7 @@ static void index_load(void)
         if (s.count >= MAX_RECORDS) break;
         const char *name = entry->string;
         if (!name || strlen(name) > ALBUM_ITEM_NAME_MAX) continue;
+        if (!strcmp(name, ALBUM_STORE_INDEX_FILE)) continue;   /* stale dirty record */
         const cJSON *v;
         char file[300];
         path_of(file, sizeof(file), name, NULL);
@@ -156,6 +160,7 @@ static void adopt_orphans_locked(void)
         size_t len = strlen(n);
         if (len == 0 || len > ALBUM_ITEM_NAME_MAX || n[0] == '.') continue;
         if (len > 4 && !strcmp(n + len - 4, ".tmp")) continue;
+        if (!strcmp(n, ALBUM_STORE_INDEX_FILE)) continue;
         if (find_locked(n) >= 0) continue;
         char file[300];
         path_of(file, sizeof(file), n, NULL);
