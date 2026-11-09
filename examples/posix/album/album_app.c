@@ -690,12 +690,6 @@ int album_app_run(const char *devid, const char *secret_key,
                 pend_unlock();
             }
         }
-        if ((uint64_t)time(NULL) != g_show.snap_sec) {
-            g_show.snap_sec = (uint64_t)time(NULL);
-            /* Worker-thread saves don't notify this loop: re-read the store. */
-            show_refresh_local();
-            ui_snapshot_build();
-        }
 
         pend_lock();
         uint8_t echo[8];
@@ -784,6 +778,14 @@ int album_app_run(const char *devid, const char *secret_key,
             show_advance();
             const char *cur = show_current();
             if (cur) printf("[%s] slideshow -> %s\n", TAG, cur);
+        }
+
+        /* Snapshot last, so it already reflects this pass's point-plays and
+         * slideshow moves; re-read the store (worker saves don't notify). */
+        if ((uint64_t)time(NULL) != g_show.snap_sec) {
+            g_show.snap_sec = (uint64_t)time(NULL);
+            show_refresh_local();
+            ui_snapshot_build();
         }
     }
 
