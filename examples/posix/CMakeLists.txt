@@ -14,6 +14,16 @@ if(NOT TARGET tuya_iot_client)
     add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../.." "${CMAKE_BINARY_DIR}/_agentic_kit" EXCLUDE_FROM_ALL)
 endif()
 
+# -- Album log sink: tee SDK logs to stderr + file ---------------------------
+# album_log.c rides agentic_kit_common (every SDK TU links it here) and the
+# album/ dir joins its PUBLIC include path, so common/log.h's override pickup
+# finds album/agentic_kit_config.h in every target compiling SDK sources.
+# Demos that never call album_log_open() keep stderr-only behavior.
+target_sources(agentic_kit_common PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/album/album_log.c")
+target_include_directories(agentic_kit_common PUBLIC
+    "${CMAKE_CURRENT_SOURCE_DIR}/album")
+
 # -- Example-only third-party libraries (fetched at configure time) ----------
 include(FetchContent)
 

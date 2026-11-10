@@ -18,6 +18,7 @@
  */
 
 #include "album_app.h"
+#include "album_log.h"
 #include "cJSON.h"
 #include "iot_client.h"
 #include "qrcodegen.h"
@@ -203,6 +204,12 @@ int main(int argc, char *argv[])
             have_creds = (creds_load(devid, secret, local, schema_id) == 0);
             if (have_creds) printf("using saved credentials (%s)\n", CREDS_FILE);
         }
+    }
+
+    if (album_log_open(NULL) == 0) {
+        printf("log file : %s\n", album_log_path());
+    } else {
+        fprintf(stderr, "log file : open failed, logging to stderr only\n");
     }
 
     printf("=== PC photo album demo ===\n");
