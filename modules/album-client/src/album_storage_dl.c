@@ -320,6 +320,10 @@ int album_storage_download_fragment(album_client_t *client,
 
     char auth[ALBUM_DL_AUTH_CAP], date[ALBUM_DL_DATE_CAP];
     tls_t *tls = NULL;
+    size_t used = 0;
+    uint64_t t_start = client->pal->time_ms();
+    uint64_t t_tls0 = 0, t_after_tls = 0, t_after_write = 0;
+    uint64_t t_first = 0, t_loop_end = 0, t_dec0 = 0, t_after_dec = 0;
     do {
         int hn = snprintf(req, ALBUM_DL_REQ_CAP, "GET %s HTTP/1.1\r\nHost: %s\r\n",
                           uri, host);
@@ -379,7 +383,9 @@ int album_storage_download_fragment(album_client_t *client,
             .connect_timeout_ms = ALBUM_DL_TLS_CONNECT_MS,
             .pal               = client->pal,
         };
+        t_tls0 = client->pal->time_ms();
         tls = tls_connect(&tcfg);
+        t_after_tls = client->pal->time_ms();
         if (!tls) {
             log_tag_warn("album", "fragment TLS connect to %s failed", host);
             rc = OPRT_TLS_HANDSHAKE_FAILED;
@@ -390,8 +396,8 @@ int album_storage_download_fragment(album_client_t *client,
             rc = OPRT_COMMUNICATION_ERROR;
             break;
         }
+        t_after_write = client->pal->time_ms();
 
-        size_t used = 0;
         int peer_closed = 0;
         uint64_t t0 = client->pal->time_ms();
         for (;;) {
@@ -406,6 +412,7 @@ int album_storage_download_fragment(album_client_t *client,
             }
             int n = tls_read(tls, buf + used, space, ALBUM_DL_READ_SLICE_MS);
             if (n > 0) {
+                if (!t_first) t_first = client->pal->time_ms();
                 used += (size_t)n;
                 continue;
             }
@@ -418,11 +425,24 @@ int album_storage_download_fragment(album_client_t *client,
          * the TCP/TLS close; parse_http_decrypt still cross-checks
          * Content-Length against what landed. */
         (void)peer_closed;
+        t_loop_end = client->pal->time_ms();
 
+        t_dec0 = client->pal->time_ms();
         rc = album_dl_parse_http_decrypt(buf, used, tckey, plain, plain_len);
+        t_after_dec = client->pal->time_ms();
     } while (0);
 
     if (tls) tls_close(tls);
     client->pal->free(req);
+
+    unsigned tls_ms  = (unsigned)(t_after_tls - t_tls0);
+    unsigned ttfb_ms = (unsigned)(t_first ? t_first - t_after_write : 0);
+    unsigned body_ms = (unsigned)((t_first && t_loop_end) ? t_loop_end - t_first : 0);
+    unsigned bps     = body_ms ? (unsigned)((uint64_t)used * 1000u / body_ms) : 0u;
+    unsigned dec_ms  = (unsigned)(t_after_dec - t_dec0);
+    log_tag_info("album",
+                 "frag '%s': tls=%ums ttfb=%ums xfer=%uB/%ums (%uKB/s) aes=%ums total=%ums rc=%d",
+                 frag_fn, tls_ms, ttfb_ms, (unsigned)used, body_ms, bps / 1024u,
+                 dec_ms, (unsigned)(client->pal->time_ms() - t_start), rc);
     return rc;
 }

@@ -264,6 +264,7 @@ static int handle_uploaded(album_dl_ctx_t *ctx, const cJSON *data)
     const char *prefix_s = (cJSON_IsString(prefix) && prefix->valuestring) ? prefix->valuestring : "";
     const char *meta_s   = (cJSON_IsString(meta) && meta->valuestring) ? meta->valuestring : "";
 
+    uint64_t t_photo = ctx->pal->time_ms();
     uint8_t *part = NULL;
     size_t part_len = 0;
     uint8_t *assembled = NULL;      /* multi-frag accumulation buffer */
@@ -280,10 +281,14 @@ static int handle_uploaded(album_dl_ctx_t *ctx, const cJSON *data)
             break;
         }
         album_storage_config_t scfg;
+        uint64_t t_cfg0 = ctx->pal->time_ms();
         if (album_atop_storage_config_get(ctx->album, &scfg, NULL) != OPRT_OK) {
             rc = OPRT_COMMUNICATION_ERROR;
             break;
         }
+        log_tag_info("album", "frag %d/%d '%s': config.get=%ums",
+                     i + 1, count, f->valuestring,
+                     (unsigned)(ctx->pal->time_ms() - t_cfg0));
         part = NULL;
         part_len = 0;
         if (fetch_one(ctx, &scfg, f->valuestring, &part, &part_len) != OPRT_OK) {
@@ -318,14 +323,24 @@ static int handle_uploaded(album_dl_ctx_t *ctx, const cJSON *data)
             rc = OPRT_INVALID_RESULT;
         }
     }
-    if (rc == OPRT_OK &&
-        ctx->cfg.store_save(ctx->cfg.ud, realFn, blob, blob_len,
-                            prefix_s, meta_s, title_buf) != OPRT_OK) {
-        log_tag_warn("album", "store_save rejected %s", realFn);
-        rc = OPRT_INVALID_RESULT;
+    unsigned store_ms = 0;
+    if (rc == OPRT_OK) {
+        uint64_t t_store0 = ctx->pal->time_ms();
+        if (ctx->cfg.store_save(ctx->cfg.ud, realFn, blob, blob_len,
+                                prefix_s, meta_s, title_buf) != OPRT_OK) {
+            log_tag_warn("album", "store_save rejected %s", realFn);
+            rc = OPRT_INVALID_RESULT;
+        }
+        store_ms = (unsigned)(ctx->pal->time_ms() - t_store0);
     }
 
     ctx->pal->free(assembled);
+    unsigned e2e_ms = (unsigned)(ctx->pal->time_ms() - t_photo);
+    unsigned bps = e2e_ms ? (unsigned)((uint64_t)blob_len * 1000u / e2e_ms) : 0u;
+    log_tag_info("album",
+                 "photo '%s': %d frag(s), %uB plain, store=%ums, e2e=%ums (%uKB/s), rc=%d",
+                 realFn, count, (unsigned)blob_len, store_ms, e2e_ms, bps / 1024u,
+                 rc == OPRT_OK ? 0 : -1);
     return enqueue_reply_data(ctx, data, "downloaded", rc == OPRT_OK ? 0 : -1, realFn);
 }
 
@@ -488,6 +503,14 @@ int album_dl_process(album_dl_ctx_t *ctx)
     cJSON *root = cJSON_Parse(json);
     ctx->pal->free(json);
     if (!root) return 0;
+
+    const cJSON *ct = cJSON_GetObjectItemCaseSensitive(root, "t");
+    if (cJSON_IsNumber(ct)) {
+        int64_t delta = (int64_t)(ctx->pal->wal_clock_time() / 1000u) -
+                        (int64_t)ct->valuedouble;
+        log_tag_info("album", "event dequeued %llds after cloud t (push+queue+skew)",
+                     (long long)delta);
+    }
 
     int rc = handle_event(ctx, root);
     cJSON_Delete(root);
