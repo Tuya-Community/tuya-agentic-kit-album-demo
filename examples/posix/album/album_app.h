@@ -31,6 +31,9 @@ const char *album_app_ui_album_dir(void);
 /* Queue a device reset from the viewer (0 = rebind, 1 = factory); 0 = queued. */
 int album_app_request_reset(int factory);
 
+/* Queue a clean shutdown from the viewer; 0 = queued. */
+int album_app_request_power_off(void);
+
 /* Drop the persisted DP state; credentials/schema are the caller's files. */
 void album_app_wipe_local_state(void);
 

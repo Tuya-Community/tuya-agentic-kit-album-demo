@@ -355,6 +355,14 @@ static void handle(int fd)
         respond(fd, 204, "text/plain", "", 0);
         return;
     }
+    if (!strcmp(method, "POST") && !strcmp(path, "/api/power")) {
+        if (!s_cbs.power_off || s_cbs.power_off() != 0) {
+            respond(fd, 400, "text/plain", "rejected", 8);
+            return;
+        }
+        respond(fd, 204, "text/plain", "", 0);
+        return;
+    }
     respond(fd, 404, "text/plain", "not found", 9);
 }
 

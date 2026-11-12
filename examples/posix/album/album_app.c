@@ -76,6 +76,7 @@ static struct {
     char play_file[ALBUM_ITEM_NAME_MAX + 1];
     int fetch_album;             /* worker: fetch manifest for album_id  */
     int web_reset;               /* 0 none, 1 rebind, 2 factory (viewer) */
+    int power_off;               /* viewer: clean shutdown               */
 } g_pend;
 
 static void pend_lock(void)   { tai_pal_posix()->mutex_lock(g_pend.mutex); }
@@ -716,11 +717,14 @@ int album_app_run(const char *devid, const char *secret_key,
         g_pend.play_file[0] = '\0';
         int web_reset = g_pend.web_reset;
         g_pend.web_reset = 0;
+        int power_off = g_pend.power_off;
+        g_pend.power_off = 0;
         pend_unlock();
         if (web_reset) {
             web_reset_scope = web_reset;
             g_running = 0;
         }
+        if (power_off) g_running = 0;
 
         if (query_all) {
             printf("[%s] protocol 31 -> full report\n", TAG);
@@ -852,6 +856,15 @@ int album_app_request_reset(int factory)
     if (!g_pend.mutex) return -1;
     pend_lock();
     g_pend.web_reset = factory ? 2 : 1;
+    pend_unlock();
+    return 0;
+}
+
+int album_app_request_power_off(void)
+{
+    if (!g_pend.mutex) return -1;
+    pend_lock();
+    g_pend.power_off = 1;
     pend_unlock();
     return 0;
 }

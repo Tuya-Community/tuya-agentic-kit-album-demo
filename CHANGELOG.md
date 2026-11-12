@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Examples — album demo web viewer: a power supervisor (`album_power.py`) owns the viewer port whenever the demo is down, so one URL always works — the demo page gains a 关机 button and the supervisor's page offers 开机 (rebuild + run) (PR pending).
 - Examples — album demo web viewer: re-pair and factory-reset buttons drive `iot_client_reset()` (unbind-only keeps cloud data; factory clears it), and the pairing phase renders its QR on the page while the process cycles between pairing and running (PR pending).
 - album-client — fragment downloads log link timings per fragment (TLS handshake, time-to-first-byte, transfer speed, decrypt) plus per-photo end-to-end stats and each event's delay after the cloud `t` stamp (PR pending).
 - Examples — PC photo album demo (`examples/posix/album`): runs a device as a cloud photo frame — QR provisioning with built-in test credentials (saved after first activation), App photo push via fileStorageDl into a local album directory, the frame DP set (slideshow/screen/brightness/schedule/cloud-album) with the product's report timing, cloud album manifests with boot resume, and a local web viewer on `127.0.0.1:8080` with thumbnail point-play (PR pending).

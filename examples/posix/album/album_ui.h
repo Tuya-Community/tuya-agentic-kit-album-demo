@@ -13,7 +13,8 @@
  * point-play: jump the slideshow), POST /api/delete?name=N,
  * GET /api/qr (pairing QR as SVG; 404 while not pairing),
  * POST /api/reset?scope=rebind|factory (unbind / factory reset, then the
- * process re-enters pairing and the page shows the QR).
+ * process re-enters pairing and the page shows the QR),
+ * POST /api/power (clean shutdown; album_power.py takes the port back).
  */
 typedef struct {
     /* Fill buf with the state snapshot JSON; return length or -1. */
@@ -29,6 +30,8 @@ typedef struct {
     const char *(*qr_url)(void);
     /* Queue a device reset (0 = unbind-only rebind, 1 = factory); 0 = queued. */
     int (*reset_device)(int factory);
+    /* Queue a clean shutdown; 0 = queued. */
+    int (*power_off)(void);
 } album_ui_cbs_t;
 
 int  album_ui_start(int port, const album_ui_cbs_t *cbs);

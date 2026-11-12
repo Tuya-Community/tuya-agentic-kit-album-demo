@@ -210,6 +210,8 @@ static int ui_reset(int factory)
     return album_app_request_reset(factory);
 }
 
+static int ui_power_off(void) { return album_app_request_power_off(); }
+
 static const char *ui_album_dir(void)
 {
     const char *d = album_app_ui_album_dir();
@@ -265,6 +267,7 @@ int main(int argc, char *argv[])
         .album_dir    = ui_album_dir,
         .qr_url       = ui_qr_url,
         .reset_device = ui_reset,
+        .power_off    = ui_power_off,
     };
     if (album_ui_start(8080, &ui_cbs) != 0) {
         fprintf(stderr, "viewer failed to start (port busy?); continuing without it\n");
