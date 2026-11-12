@@ -15,7 +15,6 @@
 
 #include "album_app.h"
 #include "album_store.h"
-#include "album_ui.h"
 
 #include "cJSON.h"
 #include "iot_client.h"
@@ -76,6 +75,7 @@ static struct {
     int revert_schedule;         /* invalid 101 -> restore last good     */
     char play_file[ALBUM_ITEM_NAME_MAX + 1];
     int fetch_album;             /* worker: fetch manifest for album_id  */
+    int web_reset;               /* 0 none, 1 rebind, 2 factory (viewer) */
 } g_pend;
 
 static void pend_lock(void)   { tai_pal_posix()->mutex_lock(g_pend.mutex); }
@@ -169,7 +169,8 @@ static int ui_queue(const ui_action_t *a)
 static int ui_cb_set_dp(uint8_t dp, const char *value)
 {
     /* The viewer may only flip what a local user can touch on the frame. */
-    if ((dp != DP_SCREEN_SWITCH && dp != DP_BRIGHTNESS) || !value || !value[0]) {
+    if ((dp != DP_SCREEN_SWITCH && dp != DP_BRIGHTNESS) || !value || !value[0] ||
+        !g_pend.mutex) {
         return -1;
     }
     ui_action_t a = { .kind = UI_ACT_SET_DP, .dp = dp };
@@ -179,7 +180,7 @@ static int ui_cb_set_dp(uint8_t dp, const char *value)
 
 static int ui_cb_delete(const char *name)
 {
-    if (!name || !name[0] || strlen(name) > ALBUM_ITEM_NAME_MAX) return -1;
+    if (!name || !name[0] || strlen(name) > ALBUM_ITEM_NAME_MAX || !g_pend.mutex) return -1;
     ui_action_t a = { .kind = UI_ACT_DELETE };
     snprintf(a.name, sizeof(a.name), "%s", name);
     return ui_queue(&a);
@@ -187,7 +188,7 @@ static int ui_cb_delete(const char *name)
 
 static int ui_cb_play(const char *name)
 {
-    if (!name || !name[0] || strlen(name) > ALBUM_ITEM_NAME_MAX) return -1;
+    if (!name || !name[0] || strlen(name) > ALBUM_ITEM_NAME_MAX || !g_pend.mutex) return -1;
     ui_action_t a = { .kind = UI_ACT_PLAY };
     snprintf(a.name, sizeof(a.name), "%s", name);
     return ui_queue(&a);
@@ -207,7 +208,6 @@ static int ui_cb_snapshot(char *buf, size_t cap)
 }
 
 static const char *g_album_dir;
-static const char *ui_cb_album_dir(void) { return g_album_dir; }
 
 /* Build the viewer snapshot (main thread, ~1 Hz). */
 static void ui_snapshot_build(void)
@@ -529,8 +529,25 @@ int album_app_run(const char *devid, const char *secret_key,
         return 1;
     }
 
-    g_pend.mutex = pal->mutex_create();
-    if (!g_pend.mutex) return 1;
+    /* The pend mutex outlives one run: the viewer thread (owned by
+     * album_demo_main) may call the ui hooks between runs, so it is created
+     * once and never destroyed here. */
+    if (!g_pend.mutex) {
+        g_pend.mutex = pal->mutex_create();
+        if (!g_pend.mutex) return 1;
+    }
+    /* Drop anything queued against a previous run of this process. */
+    {
+        void *m = g_pend.mutex;
+        memset(&g_pend, 0, sizeof(g_pend));
+        g_pend.mutex = m;
+    }
+    pend_lock();
+    cJSON_free(g_ui.json);
+    g_ui.json = NULL;
+    g_ui.json_len = 0;
+    g_ui.head = g_ui.tail = 0;
+    pend_unlock();
 
     char *schema = read_text_file(ALBUM_SCHEMA);
     char *dp_state = read_text_file(ALBUM_DP_STATE);
@@ -579,14 +596,6 @@ int album_app_run(const char *devid, const char *secret_key,
     printf("[%s] album: %u photo(s) in %s\n", TAG, album_store_count(), album_dir);
 
     g_album_dir = album_dir;
-    album_ui_cbs_t ui_cbs = {
-        .snapshot     = ui_cb_snapshot,
-        .set_dp       = ui_cb_set_dp,
-        .delete_photo = ui_cb_delete,
-        .play_photo   = ui_cb_play,
-        .album_dir    = ui_cb_album_dir,
-    };
-    album_ui_start(8080, &ui_cbs);
 
     void *worker = NULL;
     if (pal->thread_create(&worker, album_worker, NULL) != OPRT_OK) {
@@ -598,6 +607,7 @@ int album_app_run(const char *devid, const char *secret_key,
 
     int connected = 0;
     int did_boot_resume = 0;
+    int web_reset_scope = 0;
     while (g_running) {
         if (!connected) {
             static char mqtt_ca[4096];
@@ -704,7 +714,13 @@ int album_app_run(const char *devid, const char *secret_key,
         char play[ALBUM_ITEM_NAME_MAX + 1];
         snprintf(play, sizeof(play), "%s", g_pend.play_file);
         g_pend.play_file[0] = '\0';
+        int web_reset = g_pend.web_reset;
+        g_pend.web_reset = 0;
         pend_unlock();
+        if (web_reset) {
+            web_reset_scope = web_reset;
+            g_running = 0;
+        }
 
         if (query_all) {
             printf("[%s] protocol 31 -> full report\n", TAG);
@@ -791,16 +807,53 @@ int album_app_run(const char *devid, const char *secret_key,
 
     printf("[%s] stopping\n", TAG);
     if (g_dl) album_dl_poll_publish(g_dl);
-    album_ui_stop();
     pal->thread_join(worker);
     if (g_dl) album_dl_stop(g_dl);
     if (g_dl_buf) pal->free(g_dl_buf);
     album_client_destroy(g_album);
-    iot_client_deinit(g_iot);
+    if (web_reset_scope) {
+        /* Reset last: iot_client_reset destroys the client, so nothing may
+         * touch g_iot after it. On failure the client survives. */
+        char ecode[64] = {0};
+        iot_reset_scope_t scope = (web_reset_scope == 2) ? IOT_RESET_FACTORY
+                                                         : IOT_RESET_UNBIND_ONLY;
+        int rr = iot_client_reset(g_iot, scope, ecode, sizeof(ecode));
+        if (rr == OPRT_OK) {
+            g_iot = NULL;
+            printf("[%s] cloud %s complete\n", TAG,
+                   web_reset_scope == 2 ? "factory reset" : "unbind");
+        } else {
+            printf("[%s] cloud reset failed (%d, code='%s'); wiping local state anyway\n",
+                   TAG, rr, ecode);
+        }
+    }
+    if (g_iot) iot_client_deinit(g_iot);
     album_store_deinit();
     pend_lock();
     cJSON_free(g_ui.json);
+    g_ui.json = NULL;
+    g_ui.json_len = 0;
     pend_unlock();
-    pal->mutex_destroy(g_pend.mutex);
-    return g_reset ? 2 : 0;
+    if (g_reset) return 2;
+    if (web_reset_scope) return 3;
+    return 0;
 }
+
+/* ---- viewer hooks (called from the UI thread in any phase) ---------------- */
+
+int album_app_ui_snapshot(char *buf, size_t cap) { return ui_cb_snapshot(buf, cap); }
+int album_app_ui_set_dp(uint8_t dp, const char *value) { return ui_cb_set_dp(dp, value); }
+int album_app_ui_delete(const char *name) { return ui_cb_delete(name); }
+int album_app_ui_play(const char *name) { return ui_cb_play(name); }
+const char *album_app_ui_album_dir(void) { return g_album_dir; }
+
+int album_app_request_reset(int factory)
+{
+    if (!g_pend.mutex) return -1;
+    pend_lock();
+    g_pend.web_reset = factory ? 2 : 1;
+    pend_unlock();
+    return 0;
+}
+
+void album_app_wipe_local_state(void) { remove(ALBUM_DP_STATE); }

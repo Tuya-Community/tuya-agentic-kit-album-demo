@@ -10,7 +10,10 @@
  * Routes: / (embedded viewer page), /api/state (device snapshot JSON),
  * /photo/<name> (album file), POST /api/set?dp=N&value=V (local brightness/
  * screen changes, applied by the main loop), POST /api/play?name=N (local
- * point-play: jump the slideshow), POST /api/delete?name=N.
+ * point-play: jump the slideshow), POST /api/delete?name=N,
+ * GET /api/qr (pairing QR as SVG; 404 while not pairing),
+ * POST /api/reset?scope=rebind|factory (unbind / factory reset, then the
+ * process re-enters pairing and the page shows the QR).
  */
 typedef struct {
     /* Fill buf with the state snapshot JSON; return length or -1. */
@@ -22,6 +25,10 @@ typedef struct {
     /* Queue a local point-play (slideshow jumps to this photo); 0 = queued. */
     int (*play_photo)(const char *name);
     const char *(*album_dir)(void);
+    /* Return the QR payload to render at /api/qr, or NULL when not pairing. */
+    const char *(*qr_url)(void);
+    /* Queue a device reset (0 = unbind-only rebind, 1 = factory); 0 = queued. */
+    int (*reset_device)(int factory);
 } album_ui_cbs_t;
 
 int  album_ui_start(int port, const album_ui_cbs_t *cbs);

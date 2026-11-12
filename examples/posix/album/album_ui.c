@@ -11,6 +11,7 @@
 #include "album_ui.h"
 #include "album_ui_html.h"
 #include "pal.h"
+#include "qrcodegen.h"
 
 #include <arpa/inet.h>
 #include <ctype.h>
@@ -211,6 +212,45 @@ static void serve_photo(int fd, const char *name)
     fclose(f);
 }
 
+/* Pairing QR as SVG: one black rect per dark module on a white quiet zone.
+ * The viewer page shows it full-screen during the pairing phase. */
+static void serve_qr(int fd, const char *text)
+{
+    static uint8_t qr[qrcodegen_BUFFER_LEN_MAX];
+    static uint8_t tmp[qrcodegen_BUFFER_LEN_MAX];
+    if (!qrcodegen_encodeText(text, tmp, qr, qrcodegen_Ecc_LOW,
+                              qrcodegen_VERSION_MIN, qrcodegen_VERSION_MAX,
+                              qrcodegen_Mask_AUTO, true)) {
+        respond(fd, 404, "text/plain", "encode failed", 13);
+        return;
+    }
+    int size = qrcodegen_getSize(qr);
+    int quiet = 4;   /* spec-recommended quiet zone */
+    int total = size + 2 * quiet;
+    static char svg[96 * 1024];
+    int n = snprintf(svg, sizeof(svg),
+                     "<svg xmlns='http://www.w3.org/2000/svg' width='%d' height='%d' "
+                     "viewBox='0 0 %d %d' shape-rendering='crispEdges'>"
+                     "<rect width='100%%' height='100%%' fill='#fff'/>",
+                     total, total, total, total);
+    for (int y = 0; y < size && n > 0 && (size_t)n < sizeof(svg) - 64; ++y) {
+        for (int x = 0; x < size; ++x) {
+            if ((size_t)n >= sizeof(svg) - 64) break;
+            if (qrcodegen_getModule(qr, x, y)) {
+                n += snprintf(svg + n, sizeof(svg) - (size_t)n,
+                              "<rect x='%d' y='%d' width='1' height='1'/>",
+                              x + quiet, y + quiet);
+            }
+        }
+    }
+    if (n > 0 && (size_t)n < sizeof(svg) - 8) {
+        n += snprintf(svg + n, sizeof(svg) - (size_t)n, "</svg>");
+        respond(fd, 200, "image/svg+xml", svg, (size_t)n);
+    } else {
+        respond(fd, 404, "text/plain", "svg overflow", 11);
+    }
+}
+
 static void handle(int fd)
 {
     char req[4096];
@@ -292,6 +332,23 @@ static void handle(int fd)
         char name[80];
         if (query_param(query, "name", name, sizeof(name)) != 0 || !valid_name(name) ||
             !s_cbs.delete_photo || s_cbs.delete_photo(name) != 0) {
+            respond(fd, 400, "text/plain", "rejected", 8);
+            return;
+        }
+        respond(fd, 204, "text/plain", "", 0);
+        return;
+    }
+    if (!strcmp(method, "GET") && !strcmp(path, "/api/qr")) {
+        const char *url = s_cbs.qr_url ? s_cbs.qr_url() : NULL;
+        if (url && url[0]) serve_qr(fd, url);
+        else respond(fd, 404, "text/plain", "no qr", 6);
+        return;
+    }
+    if (!strcmp(method, "POST") && !strcmp(path, "/api/reset") && query) {
+        char scope[16] = {0};
+        if (query_param(query, "scope", scope, sizeof(scope)) != 0 ||
+            (strcmp(scope, "rebind") && strcmp(scope, "factory")) ||
+            !s_cbs.reset_device || s_cbs.reset_device(!strcmp(scope, "factory")) != 0) {
             respond(fd, 400, "text/plain", "rejected", 8);
             return;
         }

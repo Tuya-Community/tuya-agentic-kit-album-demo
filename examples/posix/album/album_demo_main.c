@@ -19,6 +19,7 @@
 
 #include "album_app.h"
 #include "album_log.h"
+#include "album_ui.h"
 #include "cJSON.h"
 #include "iot_client.h"
 #include "qrcodegen.h"
@@ -26,6 +27,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 /* Test authorization codes for the photo-frame product (platform-issued,
  * same committed-defaults pattern as the scan-by-app demo). */
@@ -90,6 +92,12 @@ static int creds_load(char *devid, char *secret, char *local, char *schema_id)
     return ok;
 }
 
+/* -- pairing phase state (read by the UI thread, written by main) ----------- */
+
+enum { PHASE_RUN = 0, PHASE_PAIRING, PHASE_PAIR_FAILED, PHASE_RESETTING };
+static volatile int g_phase = PHASE_PAIRING;
+static char g_qr_url[300];
+
 /* -- QR pairing (scan-by-app pattern) -------------------------------------- */
 
 static void print_qr_terminal(const uint8_t qrcode[])
@@ -134,6 +142,7 @@ static int pair_and_save(void)
         fprintf(stderr, "qrcode info failed\n");
         return -1;
     }
+    snprintf(g_qr_url, sizeof(g_qr_url), "%s", qr_url);
 
     printf("=== Pairing: scan this QR with the Tuya app ===\n\n%s\n\n", qr_url);
     static uint8_t qr_buf[qrcodegen_BUFFER_LEN_MAX];
@@ -180,12 +189,42 @@ static int pair_and_save(void)
 
 /* ------------------------------------------------------------------------- */
 
+static int ui_snapshot_phase(char *buf, size_t cap)
+{
+    if (g_phase == PHASE_RUN) return album_app_ui_snapshot(buf, cap);
+    const char *name = (g_phase == PHASE_PAIRING) ? "pairing"
+                     : (g_phase == PHASE_PAIR_FAILED) ? "pair_failed"
+                                                      : "resetting";
+    return snprintf(buf, cap, "{\"phase\":\"%s\",\"qr\":%s}", name,
+                    (g_phase == PHASE_PAIRING && g_qr_url[0]) ? "true" : "false");
+}
+
+static const char *ui_qr_url(void)
+{
+    return (g_phase == PHASE_PAIRING && g_qr_url[0]) ? g_qr_url : NULL;
+}
+
+static int ui_reset(int factory)
+{
+    g_phase = PHASE_RESETTING;
+    return album_app_request_reset(factory);
+}
+
+static const char *ui_album_dir(void)
+{
+    const char *d = album_app_ui_album_dir();
+    return (d && d[0]) ? d : "";
+}
+
+/* ------------------------------------------------------------------------- */
+
 int main(int argc, char *argv[])
 {
     char devid[64] = {0}, secret[64] = {0}, local[64] = {0}, schema_id[80] = {0};
     const char *album_dir = "album";
     int have_creds = 0;
     int want_pair = 0;
+    int argv_creds = 0;
     int argp = 1;
 
     if (argc >= 2 && !strcmp(argv[1], "--pair")) {
@@ -198,6 +237,7 @@ int main(int argc, char *argv[])
         snprintf(local, sizeof(local), "%s", argv[argp + 2]);
         if (argc - argp >= 4) album_dir = argv[argp + 3];
         have_creds = 1;
+        argv_creds = 1;
     } else {
         if (argc - argp >= 1) album_dir = argv[argp];
         if (!want_pair) {
@@ -215,12 +255,61 @@ int main(int argc, char *argv[])
     printf("=== PC photo album demo ===\n");
     printf("album    : %s\n", album_dir);
 
-    if (!have_creds || want_pair) {
-        if (want_pair) remove(CREDS_FILE);
-        if (pair_and_save() != 0) return 1;
-        if (creds_load(devid, secret, local, schema_id) != 0) return 1;
+    /* The viewer spans every phase: pairing (QR page), running (frame), and
+     * the resetting hop between them driven by its own reset button. */
+    album_ui_cbs_t ui_cbs = {
+        .snapshot     = ui_snapshot_phase,
+        .set_dp       = album_app_ui_set_dp,
+        .delete_photo = album_app_ui_delete,
+        .play_photo   = album_app_ui_play,
+        .album_dir    = ui_album_dir,
+        .qr_url       = ui_qr_url,
+        .reset_device = ui_reset,
+    };
+    if (album_ui_start(8080, &ui_cbs) != 0) {
+        fprintf(stderr, "viewer failed to start (port busy?); continuing without it\n");
     }
 
-    printf("devid    : %s\n\n", devid);
-    return album_app_run(devid, secret, local, album_dir, schema_id);
+    if (want_pair) {
+        remove(CREDS_FILE);
+        have_creds = 0;
+    }
+
+    for (;;) {
+        if (!have_creds) {
+            g_phase = PHASE_PAIRING;
+            g_qr_url[0] = '\0';
+            printf("=== Pairing: QR in the terminal and at http://127.0.0.1:8080 ===\n");
+            if (pair_and_save() != 0) {
+                g_phase = PHASE_PAIR_FAILED;
+                printf("pairing failed; retrying in 5 s\n");
+                sleep(5);
+                continue;
+            }
+        }
+        if (creds_load(devid, secret, local, schema_id) != 0) {
+            have_creds = 0;
+            continue;
+        }
+        have_creds = 1;
+        g_qr_url[0] = '\0';
+        g_phase = PHASE_RUN;
+        printf("devid    : %s\n\n", devid);
+        int rc = album_app_run(devid, secret, local, album_dir, schema_id);
+        if (rc == 0) break;
+        if (argv_creds) {
+            /* Credentials came from the command line; after a removal or
+             * viewer reset they are dead and cannot be reloaded. */
+            printf("device was removed or reset; restart to re-pair\n");
+            album_ui_stop();
+            return rc;
+        }
+        printf("=== re-entering pairing (app exit %d) ===\n", rc);
+        remove(CREDS_FILE);
+        remove(SCHEMA_FILE);
+        album_app_wipe_local_state();
+        have_creds = 0;
+    }
+    album_ui_stop();
+    return 0;
 }
