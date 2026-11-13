@@ -22,6 +22,7 @@
 #include "album_ui.h"
 #include "cJSON.h"
 #include "iot_client.h"
+#include "log.h"
 #include "qrcodegen.h"
 
 #include <stdio.h>
@@ -36,6 +37,7 @@
 #define DEFAULT_PRODUCT_KEY "lf20djvss2mwrwcj"
 
 #define CREDS_FILE  "album_creds.json"
+#define CREDS_BAK   "album_creds.bak.json"
 #define SCHEMA_FILE "album_schema.json"
 
 /* -- tiny credential store ------------------------------------------------- */
@@ -68,9 +70,9 @@ static int creds_save(const iot_client_t *client)
     return ok;
 }
 
-static int creds_load(char *devid, char *secret, char *local, char *schema_id)
+static int creds_load(const char *path, char *devid, char *secret, char *local, char *schema_id)
 {
-    FILE *f = fopen(CREDS_FILE, "r");
+    FILE *f = fopen(path, "r");
     if (!f) return -1;
     char buf[8192];
     size_t n = fread(buf, 1, sizeof(buf) - 1, f);
@@ -184,6 +186,8 @@ static int pair_and_save(void)
     int rc = creds_save(client);
     iot_client_deinit(client);
     printf(rc == 0 ? "credentials saved to %s\n" : "credentials save FAILED\n", CREDS_FILE);
+    /* A fresh pairing supersedes any rescue backup from a previous cycle. */
+    if (rc == 0) remove(CREDS_BAK);
     return rc;
 }
 
@@ -195,8 +199,45 @@ static int ui_snapshot_phase(char *buf, size_t cap)
     const char *name = (g_phase == PHASE_PAIRING) ? "pairing"
                      : (g_phase == PHASE_PAIR_FAILED) ? "pair_failed"
                                                       : "resetting";
-    return snprintf(buf, cap, "{\"phase\":\"%s\",\"qr\":%s}", name,
-                    (g_phase == PHASE_PAIRING && g_qr_url[0]) ? "true" : "false");
+    /* bak: a rescue backup exists while waiting for a scan -- the page then
+     * offers a factory reset of the previous binding to clear ghost states. */
+    int bak = (g_phase == PHASE_PAIRING && access(CREDS_BAK, 0) == 0);
+    return snprintf(buf, cap, "{\"phase\":\"%s\",\"qr\":%s,\"bak\":%s}", name,
+                    (g_phase == PHASE_PAIRING && g_qr_url[0]) ? "true" : "false",
+                    bak ? "true" : "false");
+}
+
+/* Pairing-phase self-rescue: factory-reset the PREVIOUS device with the
+ * backed-up credentials, clearing a cloud-side ghost binding that keeps
+ * rejecting re-scans. Runs on the UI thread; the main thread is parked in
+ * the on-boarding wait and does not touch the phase or QR meanwhile. */
+static int ui_force_factory(void)
+{
+    if (g_phase != PHASE_PAIRING) return -1;
+
+    char devid[64], secret[64], local[64], schema_id[80];
+    if (creds_load(CREDS_BAK, devid, secret, local, schema_id) != 0) return -1;
+
+    g_phase = PHASE_RESETTING;
+    char ecode[64] = {0};
+    iot_client_config_t cfg = {
+        .mqtt_disable_auto_connect = true,   /* ATOP reset only; no MQTT */
+    };
+    strncpy(cfg.devid, devid, sizeof(cfg.devid) - 1);
+    strncpy(cfg.secret_key, secret, sizeof(cfg.secret_key) - 1);
+    strncpy(cfg.local_key, local, sizeof(cfg.local_key) - 1);
+    iot_client_t *client = iot_client_init(&cfg);
+    int rc = client ? iot_client_reset(client, IOT_RESET_FACTORY, ecode, sizeof(ecode))
+                    : OPRT_MALLOC_FAILED;
+    if (client && rc != OPRT_OK) iot_client_deinit(client);
+    if (rc == OPRT_OK) {
+        remove(CREDS_BAK);
+        log_tag_info("album", "self-rescue: previous device factory-reset; scan the QR now");
+    } else {
+        log_tag_warn("album", "self-rescue factory reset failed (%d, code='%s')", rc, ecode);
+    }
+    g_phase = PHASE_PAIRING;   /* same QR is still valid; go back to waiting */
+    return rc == OPRT_OK ? 0 : -1;
 }
 
 static const char *ui_qr_url(void)
@@ -243,7 +284,7 @@ int main(int argc, char *argv[])
     } else {
         if (argc - argp >= 1) album_dir = argv[argp];
         if (!want_pair) {
-            have_creds = (creds_load(devid, secret, local, schema_id) == 0);
+            have_creds = (creds_load(CREDS_FILE, devid, secret, local, schema_id) == 0);
             if (have_creds) printf("using saved credentials (%s)\n", CREDS_FILE);
         }
     }
@@ -267,6 +308,7 @@ int main(int argc, char *argv[])
         .album_dir    = ui_album_dir,
         .qr_url       = ui_qr_url,
         .reset_device = ui_reset,
+        .force_factory = ui_force_factory,
         .power_off    = ui_power_off,
         .log_tail     = album_log_tail,
         .log_dir      = album_log_dir,
@@ -292,7 +334,7 @@ int main(int argc, char *argv[])
                 continue;
             }
         }
-        if (creds_load(devid, secret, local, schema_id) != 0) {
+        if (creds_load(CREDS_FILE, devid, secret, local, schema_id) != 0) {
             have_creds = 0;
             continue;
         }
@@ -310,7 +352,10 @@ int main(int argc, char *argv[])
             return rc;
         }
         printf("=== re-entering pairing (app exit %d) ===\n", rc);
-        remove(CREDS_FILE);
+        log_tag_info("album", "re-entering pairing (app exit %d); credentials kept as %s for self-rescue",
+                     rc, CREDS_BAK);
+        remove(CREDS_BAK);
+        rename(CREDS_FILE, CREDS_BAK);
         remove(SCHEMA_FILE);
         album_app_wipe_local_state();
         have_creds = 0;

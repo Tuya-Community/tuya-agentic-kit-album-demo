@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Examples — album demo web viewer: entering pairing after a reset keeps the previous credentials as `album_creds.bak.json`; while a scan-rejecting ghost binding persists, the pairing page offers a self-rescue factory reset of the previous device, and reset verdicts land in the log file instead of stdout only (PR pending).
 - Examples — album demo web viewer: a 日志 button opens an in-page live log window (tail of the running session) and a 日志夹 button lists the log folder — view/download any file, or open the folder natively (Explorer on WSL) (PR pending).
 - Examples — album demo web viewer: a power supervisor (`album_power.py`) owns the viewer port whenever the demo is down, so one URL always works — the demo page gains a 关机 button and the supervisor's page offers 开机 (rebuild + run) (PR pending).
 - Examples — album demo web viewer: re-pair and factory-reset buttons drive `iot_client_reset()` (unbind-only keeps cloud data; factory clears it), and the pairing phase renders its QR on the page while the process cycles between pairing and running (PR pending).

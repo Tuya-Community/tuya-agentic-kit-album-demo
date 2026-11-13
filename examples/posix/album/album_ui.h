@@ -30,6 +30,9 @@ typedef struct {
     const char *(*qr_url)(void);
     /* Queue a device reset (0 = unbind-only rebind, 1 = factory); 0 = queued. */
     int (*reset_device)(int factory);
+    /* Pairing-phase self-rescue: factory-reset the previous device from the
+     * backed-up credentials (clears a ghost binding); 0 = done. */
+    int (*force_factory)(void);
     /* Queue a clean shutdown; 0 = queued. */
     int (*power_off)(void);
     /* Copy the tail of the running log into buf; returns length or -1. */

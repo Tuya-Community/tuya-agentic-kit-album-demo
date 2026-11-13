@@ -19,6 +19,7 @@
 #include "cJSON.h"
 #include "iot_client.h"
 #include "iot_dp.h"
+#include "log.h"
 #include "pal.h"
 
 #include <signal.h>
@@ -831,11 +832,14 @@ int album_app_run(const char *devid, const char *secret_key,
         int rr = iot_client_reset(g_iot, scope, ecode, sizeof(ecode));
         if (rr == OPRT_OK) {
             g_iot = NULL;
-            printf("[%s] cloud %s complete\n", TAG,
-                   web_reset_scope == 2 ? "factory reset" : "unbind");
+            /* log_tag_* (not printf) so the reset verdict lands in the tee
+             * log file, not only on the redirected stdout. */
+            log_tag_info("album-app", "cloud %s complete",
+                         web_reset_scope == 2 ? "factory reset" : "unbind");
         } else {
-            printf("[%s] cloud reset failed (%d, code='%s'); wiping local state anyway\n",
-                   TAG, rr, ecode);
+            log_tag_warn("album-app",
+                         "cloud reset failed (%d, code='%s'); wiping local state anyway",
+                         rr, ecode);
         }
     }
     if (g_iot) iot_client_deinit(g_iot);

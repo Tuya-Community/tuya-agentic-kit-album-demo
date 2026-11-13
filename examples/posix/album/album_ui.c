@@ -493,6 +493,14 @@ static void handle(int fd)
         respond(fd, 204, "text/plain", "", 0);
         return;
     }
+    if (!strcmp(method, "POST") && !strcmp(path, "/api/force-factory")) {
+        if (!s_cbs.force_factory || s_cbs.force_factory() != 0) {
+            respond(fd, 400, "text/plain", "rejected", 8);
+            return;
+        }
+        respond(fd, 204, "text/plain", "", 0);
+        return;
+    }
     if (!strcmp(method, "GET") && !strcmp(path, "/api/log")) {
         serve_log_tail(fd);
         return;
