@@ -652,10 +652,17 @@ int album_app_run(const char *devid, const char *secret_key,
             int rc = iot_client_process(g_iot, 100);
             if (rc != OPRT_OK && rc != OPRT_UNINITIALIZED) {
                 printf("[%s] MQTT lost (%d); reconnecting\n", TAG, rc);
+                /* Drop the dead session: without this, the next
+                 * iot_client_connect() hits "already connected, ignoring"
+                 * and every publish on the dead context fails (MQTTNoMemory)
+                 * in a hot loop. No `continue` here either -- the pend
+                 * drain below must keep running so a viewer 关机 during an
+                 * outage is still honored. */
+                iot_client_disconnect(g_iot);
                 connected = 0;
-                continue;
+            } else if (g_dl) {
+                album_dl_poll_publish(g_dl);
             }
-            if (g_dl) album_dl_poll_publish(g_dl);
         }
 
         /* Viewer actions: local DP changes report immediately (product

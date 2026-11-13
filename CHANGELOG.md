@@ -33,6 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Examples — album demo: after an MQTT link loss the reconnect loop neither disconnected the dead session (so `iot_client_connect()` kept no-op'ing "already connected" and every publish failed MQTTNoMemory in a hot 58MB-log spin) nor drained the viewer's queued actions — a 关机/重新配网 click during the outage was silently swallowed. The loss path now disconnects first and keeps draining (PR pending).
 - album-client — a photo whose fragments total more than the declared maxFs is rejected with a warning naming both sizes, instead of vanishing with a green log (PR pending).
 - pal — FreeRTOS `time_ms` preserves tick wraps and converts non-integral tick periods correctly (#45).
 - biz-client — role request timestamps and the clock gate read PAL UTC instead of libc time, so ports without a synchronized libc clock work (#45).
