@@ -32,6 +32,10 @@ typedef struct {
     int (*reset_device)(int factory);
     /* Queue a clean shutdown; 0 = queued. */
     int (*power_off)(void);
+    /* Copy the tail of the running log into buf; returns length or -1. */
+    int (*log_tail)(char *buf, size_t cap);
+    /* Log storage directory, or "". */
+    const char *(*log_dir)(void);
 } album_ui_cbs_t;
 
 int  album_ui_start(int port, const album_ui_cbs_t *cbs);

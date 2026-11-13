@@ -15,6 +15,7 @@
 
 #include <arpa/inet.h>
 #include <ctype.h>
+#include <dirent.h>
 #include <errno.h>
 #include <netinet/in.h>
 #include <stdio.h>
@@ -24,6 +25,7 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <time.h>
 #include <unistd.h>
 
 #define TAG "[ui]"
@@ -251,6 +253,142 @@ static void serve_qr(int fd, const char *text)
     }
 }
 
+/* ---- log viewer helpers ---------------------------------------------------- */
+
+static void serve_log_tail(int fd)
+{
+    static char buf[32 * 1024];
+    int n = s_cbs.log_tail ? s_cbs.log_tail(buf, sizeof(buf)) : -1;
+    if (n < 0) {
+        respond(fd, 404, "text/plain", "no log", 6);
+        return;
+    }
+    respond(fd, 200, "text/plain; charset=utf-8", buf, (size_t)n);
+}
+
+static int name_desc(const void *a, const void *b)
+{
+    return strcmp((const char *)b, (const char *)a);   /* timestamped names */
+}
+
+static void serve_logfiles(int fd)
+{
+    const char *dir = s_cbs.log_dir ? s_cbs.log_dir() : "";
+    if (!dir[0]) {
+        respond(fd, 404, "text/plain", "no log", 6);
+        return;
+    }
+    static char buf[64 * 1024];
+    int n = snprintf(buf, sizeof(buf), "{\"dir\":\"");
+    for (const char *p = dir; *p && (size_t)n < sizeof(buf) - 16; ++p) {
+        if (*p == '"' || *p == '\\') buf[n++] = '\\';
+        buf[n++] = *p;
+    }
+    n += snprintf(buf + n, sizeof(buf) - (size_t)n, "\",\"files\":[");
+
+    static char names[200][80];
+    int total = 0;
+    DIR *d = opendir(dir);
+    if (d) {
+        struct dirent *e;
+        while ((e = readdir(d)) != NULL && total < 200) {
+            if (!valid_name(e->d_name)) continue;
+            snprintf(names[total], sizeof(names[0]), "%s", e->d_name);
+            total++;
+        }
+        closedir(d);
+    }
+    qsort(names, (size_t)total, sizeof(names[0]), name_desc);
+
+    int count = 0;
+    for (int i = 0; i < total; ++i) {
+        if ((size_t)n >= sizeof(buf) - 160) break;
+        char path[560];
+        struct stat st;
+        char mt[24] = "-";
+        long long sz = 0;
+        snprintf(path, sizeof(path), "%s/%s", dir, names[i]);
+        if (stat(path, &st) == 0 && !S_ISDIR(st.st_mode)) {
+            sz = (long long)st.st_size;
+            struct tm tmv;
+            localtime_r(&st.st_mtime, &tmv);
+            strftime(mt, sizeof(mt), "%Y-%m-%d %H:%M", &tmv);
+        }
+        n += snprintf(buf + n, sizeof(buf) - (size_t)n,
+                      "%s{\"name\":\"%s\",\"size\":%lld,\"mtime\":\"%s\"}",
+                      count ? "," : "", names[i], sz, mt);
+        count++;
+    }
+    n += snprintf(buf + n, sizeof(buf) - (size_t)n, "]}");
+    respond(fd, 200, "application/json; charset=utf-8", buf, (size_t)n);
+}
+
+static void serve_logfile(int fd, const char *name)
+{
+    const char *dir = s_cbs.log_dir ? s_cbs.log_dir() : "";
+    if (!valid_name(name) || !dir[0]) {
+        respond(fd, 400, "text/plain", "bad name", 8);
+        return;
+    }
+    char path[560];
+    snprintf(path, sizeof(path), "%s/%s", dir, name);
+    struct stat st;
+    if (stat(path, &st) != 0 || S_ISDIR(st.st_mode)) {
+        respond(fd, 404, "text/plain", "not found", 9);
+        return;
+    }
+    FILE *f = fopen(path, "rb");
+    if (!f) {
+        respond(fd, 404, "text/plain", "not found", 9);
+        return;
+    }
+    char head[256];
+    int n = snprintf(head, sizeof(head),
+                     "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\n"
+                     "Content-Length: %lld\r\nCache-Control: no-store\r\n"
+                     "Connection: close\r\n\r\n",
+                     (long long)st.st_size);
+    if (send_all(fd, head, (size_t)n) == 0) {
+        char buf[16 * 1024];
+        size_t r;
+        while ((r = fread(buf, 1, sizeof(buf), f)) > 0) {
+            if (send_all(fd, buf, r) != 0) break;
+        }
+    }
+    fclose(f);
+}
+
+/* Best-effort native folder open: Explorer on WSL, xdg-open/open elsewhere. */
+static void open_log_folder(int fd)
+{
+    const char *dir = s_cbs.log_dir ? s_cbs.log_dir() : "";
+    if (!dir[0]) {
+        respond(fd, 404, "text/plain", "no log", 6);
+        return;
+    }
+    char cmd[640];
+#ifdef __APPLE__
+    snprintf(cmd, sizeof(cmd), "open '%s' >/dev/null 2>&1 &", dir);
+#else
+    int wsl = 0;
+    FILE *v = fopen("/proc/version", "r");
+    if (v) {
+        char b[256];
+        if (fgets(b, sizeof(b), v)) wsl = (strstr(b, "icrosoft") != NULL);
+        fclose(v);
+    }
+    if (wsl) {
+        snprintf(cmd, sizeof(cmd),
+                 "p=$(wslpath -w '%s' 2>/dev/null) && explorer.exe \"$p\" "
+                 ">/dev/null 2>&1 &", dir);
+    } else {
+        snprintf(cmd, sizeof(cmd), "xdg-open '%s' >/dev/null 2>&1 &", dir);
+    }
+#endif
+    system(cmd);
+    respond(fd, 204, "text/plain", "", 0);
+}
+
 static void handle(int fd)
 {
     char req[4096];
@@ -353,6 +491,25 @@ static void handle(int fd)
             return;
         }
         respond(fd, 204, "text/plain", "", 0);
+        return;
+    }
+    if (!strcmp(method, "GET") && !strcmp(path, "/api/log")) {
+        serve_log_tail(fd);
+        return;
+    }
+    if (!strcmp(method, "GET") && !strcmp(path, "/api/logfiles")) {
+        serve_logfiles(fd);
+        return;
+    }
+    if (!strcmp(method, "GET") && !strncmp(path, "/logfile/", 9)) {
+        char name[80];
+        snprintf(name, sizeof(name), "%s", path + 9);
+        url_decode(name);
+        serve_logfile(fd, name);
+        return;
+    }
+    if (!strcmp(method, "POST") && !strcmp(path, "/api/logfolder/open")) {
+        open_log_folder(fd);
         return;
     }
     if (!strcmp(method, "POST") && !strcmp(path, "/api/power")) {

@@ -13,12 +13,14 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <time.h>
 
 static FILE *g_log_fp;
 static char g_log_path[512];
+static char g_log_dir[448];
 
 int album_log_open(const char *path)
 {
@@ -45,12 +47,43 @@ int album_log_open(const char *path)
     if (!f) return -1;
     g_log_fp = f;
     snprintf(g_log_path, sizeof g_log_path, "%s", target);
+    const char *slash = strrchr(g_log_path, '/');
+    if (slash) {
+        size_t n = (size_t)(slash - g_log_path);
+        if (n >= sizeof g_log_dir) n = sizeof g_log_dir - 1;
+        memcpy(g_log_dir, g_log_path, n);
+        g_log_dir[n] = '\0';
+    } else {
+        snprintf(g_log_dir, sizeof g_log_dir, ".");
+    }
     return 0;
 }
 
 const char *album_log_path(void)
 {
     return g_log_fp ? g_log_path : NULL;
+}
+
+const char *album_log_dir(void)
+{
+    return g_log_fp ? g_log_dir : "";
+}
+
+int album_log_tail(char *buf, size_t cap)
+{
+    if (!g_log_fp || !buf || cap < 2) return -1;
+    fflush(g_log_fp);
+    FILE *f = fopen(g_log_path, "rb");
+    if (!f) return -1;
+    if (fseek(f, 0, SEEK_END) != 0) { fclose(f); return -1; }
+    long size = ftell(f);
+    if (size < 0) { fclose(f); return -1; }
+    size_t want = ((size_t)size < cap - 1) ? (size_t)size : cap - 1;
+    if (fseek(f, -(long)want, SEEK_END) != 0) { fclose(f); return -1; }
+    size_t got = fread(buf, 1, want, f);
+    fclose(f);
+    buf[got] = '\0';
+    return (int)got;
 }
 
 void album_log_close(void)

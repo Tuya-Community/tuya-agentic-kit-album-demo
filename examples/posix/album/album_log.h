@@ -5,6 +5,8 @@
 #ifndef ALBUM_LOG_H
 #define ALBUM_LOG_H
 
+#include <stddef.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -17,6 +19,14 @@ int album_log_open(const char *path);
 
 /* Path of the open log file, or NULL while closed. */
 const char *album_log_path(void);
+
+/* Directory holding the open log file ("" while closed). */
+const char *album_log_dir(void);
+
+/* Copy the last (cap-1) bytes of the open log file into buf; returns the
+ * byte count, or -1 while closed or unreadable. The head may be a partial
+ * line (the window starts mid-file). */
+int album_log_tail(char *buf, size_t cap);
 
 void album_log_close(void);
 

@@ -268,6 +268,8 @@ int main(int argc, char *argv[])
         .qr_url       = ui_qr_url,
         .reset_device = ui_reset,
         .power_off    = ui_power_off,
+        .log_tail     = album_log_tail,
+        .log_dir      = album_log_dir,
     };
     if (album_ui_start(8080, &ui_cbs) != 0) {
         fprintf(stderr, "viewer failed to start (port busy?); continuing without it\n");
